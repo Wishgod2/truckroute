@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>TruckRoute</title>
+<meta name="theme-color" content="#14181f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="TruckRoute">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map" aria-label="Kaart"></div>
+
+<!-- Bovenbalk: zoeken (planmodus) -->
+<header id="searchBar" class="panel top">
+  <form id="searchForm" autocomplete="off">
+    <label class="sr" for="searchInput">Bestemming</label>
+    <input id="searchInput" type="search" placeholder="Waar wil je heen?" enterkeyhint="search">
+    <button type="button" id="settingsBtn" class="icon-btn" aria-label="Vrachtwagen-instellingen">
+      <svg viewBox="0 0 24 24"><path d="M3 6h11v9H3zM14 9h4l3 3v3h-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7" cy="17" r="2" fill="currentColor"/><circle cx="17" cy="17" r="2" fill="currentColor"/></svg>
+    </button>
+  </form>
+  <ul id="results" hidden></ul>
+  <div id="truckChip" class="chip"></div>
+</header>
+
+<!-- Navigatiebalk: volgende manoeuvre -->
+<header id="navBar" class="top" hidden>
+  <div class="maneuver">
+    <div id="mIcon" class="m-icon"></div>
+    <div class="m-text">
+      <div id="mDist" class="m-dist">–</div>
+      <div id="mInstr" class="m-instr">–</div>
+    </div>
+  </div>
+  <div id="mThen" class="m-then" hidden></div>
+</header>
+
+<!-- Zijknoppen -->
+<div id="fabs">
+  <button id="poiBtn" class="fab" aria-label="Truckparkings en tankstations" title="Parkings &amp; tanken">
+    <svg viewBox="0 0 24 24"><path d="M6 21V4h7a4.5 4.5 0 0 1 0 9H6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="voiceBtn" class="fab" aria-label="Spraak aan/uit" title="Spraak">
+    <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="mute" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <button id="locateBtn" class="fab" aria-label="Centreer op mijn positie" title="Mijn positie">
+    <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
+  </button>
+</div>
+
+<div id="speedo" hidden><span id="speedVal">0</span><small>km/u</small></div>
+
+<!-- Onderpaneel: route-overzicht / navigatie-info -->
+<section id="sheet" class="panel bottom" hidden>
+  <div id="routeInfo">
+    <div class="stats">
+      <div><b id="sTime">–</b><small>reistijd</small></div>
+      <div><b id="sDist">–</b><small>afstand</small></div>
+      <div><b id="sEta">–</b><small>aankomst</small></div>
+    </div>
+    <p id="destName" class="dest"></p>
+    <p id="routeNote" class="note"></p>
+  </div>
+  <div class="actions">
+    <button id="cancelBtn" class="btn ghost">Stop</button>
+    <button id="startBtn" class="btn primary">Start navigatie</button>
+  </div>
+</section>
+
+<!-- Instellingen -->
+<dialog id="settings">
+  <form method="dialog" id="settingsForm">
+    <h2>Mijn vrachtwagen</h2>
+    <p class="hint">De route vermijdt wegen, bruggen en tunnels die niet passen bij deze maten.</p>
+    <div class="grid">
+      <label>Hoogte <span><input id="h" type="number" step="0.05" min="1" max="6" inputmode="decimal"> m</span></label>
+      <label>Breedte <span><input id="w" type="number" step="0.05" min="1" max="4" inputmode="decimal"> m</span></label>
+      <label>Lengte <span><input id="l" type="number" step="0.1" min="2" max="30" inputmode="decimal"> m</span></label>
+      <label>Gewicht <span><input id="wt" type="number" step="0.5" min="1" max="60" inputmode="decimal"> t</span></label>
+      <label>Aslast <span><input id="ax" type="number" step="0.5" min="1" max="20" inputmode="decimal"> t</span></label>
+    </div>
+    <div class="checks">
+      <label><input id="hz" type="checkbox"> Gevaarlijke stoffen (ADR)</label>
+      <label><input id="toll" type="checkbox"> Tolwegen vermijden</label>
+      <label><input id="ferry" type="checkbox"> Veerponten vermijden</label>
+    </div>
+    <div class="presets">
+      <button type="button" data-p="trekker">Trekker-oplegger</button>
+      <button type="button" data-p="bakwagen">Bakwagen</button>
+      <button type="button" data-p="bestel">Bestelbus 3,5 t</button>
+    </div>
+    <p class="hint warn">Kaartgegevens komen van OpenStreetMap en zijn niet altijd compleet. Volg altijd de verkeersborden.</p>
+    <div class="actions">
+      <button value="cancel" class="btn ghost">Annuleren</button>
+      <button value="ok" id="saveSettings" class="btn primary">Opslaan</button>
+    </div>
+  </form>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="vendor/maplibre-gl.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

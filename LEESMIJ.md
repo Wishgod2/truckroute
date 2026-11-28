@@ -1,0 +1,28 @@
+# TruckRoute – vrachtwagennavigatie voor je iPhone
+
+## Online zetten (gratis, eenmalig, ±5 minuten op een computer)
+De app moet op een https-adres staan, anders geeft de iPhone geen GPS door.
+
+**Netlify Drop (makkelijkst)**
+1. Pak `truck-nav.zip` uit.
+2. Ga naar https://app.netlify.com/drop en sleep de map `truck-nav` erin.
+3. Je krijgt een adres zoals `https://iets-moois-123.netlify.app`. Maak een gratis account aan zodat het adres blijft bestaan.
+
+(GitHub Pages of Cloudflare Pages werken ook.)
+
+## Op je iPhone zetten
+1. Open het adres in **Safari**.
+2. Tik op Delen (vierkantje met pijl) › **Zet op beginscherm**.
+3. Open TruckRoute via het icoon en sta locatie toe.
+
+## Gebruik
+- Tik op het vrachtwagen-icoon en vul hoogte, breedte, lengte, gewicht en aslast in.
+- Zoek een adres, of houd je vinger op de kaart om een punt te kiezen.
+- **P-knop**: truckparkings, rustplaatsen en tankstations langs de route.
+- **Start navigatie**: gesproken aanwijzingen in het Nederlands; nieuwe route als je afwijkt.
+- Uitproberen aan je bureau: zet `?demo=4` achter het adres (gesimuleerd rijden, 4x sneller).
+
+## Belangrijk
+- Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
+- Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).
+- De gratis diensten zijn bedoeld voor persoonlijk gebruik, niet voor een heel wagenpark.
