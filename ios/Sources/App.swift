@@ -111,6 +111,17 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         }
         decisionHandler(.allow)
     }
+    // Foutpagina (bijv. 404) van de online versie? Dan de ingebouwde kopie gebruiken.
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        if response.isForMainFrame, let http = response.response as? HTTPURLResponse, http.statusCode >= 400 {
+            NSLog("[TruckRoute] pagina gaf fout %d", http.statusCode)
+            decisionHandler(.cancel)
+            DispatchQueue.main.async { self.loadFallback() }
+            return
+        }
+        decisionHandler(.allow)
+    }
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url { UIApplication.shared.open(url) }

@@ -46,7 +46,7 @@ jobs:
 
           # Test 2: echte route Utrecht -> Rotterdam (Maasvlakte) en navigatie starten (gesimuleerd rijden)
           xcrun simctl terminate "$UDID" "$BID" || true
-          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=6&to=51.9550,4.0330"
+          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=6&to=51.9550,4.0330&autostart=1"
           sleep 25
           xcrun simctl io "$UDID" screenshot results/2-route.png
           sleep 20
