@@ -22,6 +22,11 @@ De app moet op een https-adres staan, anders geeft de iPhone geen GPS door.
 - **Start navigatie**: gesproken aanwijzingen in het Nederlands; nieuwe route als je afwijkt.
 - Uitproberen aan je bureau: zet `?demo=4` achter het adres (gesimuleerd rijden, 4x sneller).
 
+## Live verkeer (files)
+Tik op het vrachtwagen-icoon › **Live verkeer** en plak een gratis TomTom-sleutel
+(developer.tomtom.com › Dashboard › Keys). Dan krijg je files op de kaart, vertraging in je
+aankomsttijd, snellere routes bij files, rijstrookadvies en maximumsnelheden.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

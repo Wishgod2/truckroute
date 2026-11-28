@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <title>TruckRoute</title>
-<meta name="theme-color" content="#14181f">
+<meta name="theme-color" content="#11151b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,65 +15,102 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
 
-<!-- Bovenbalk: zoeken (planmodus) -->
-<header id="searchBar" class="panel top">
-  <form id="searchForm" autocomplete="off">
-    <label class="sr" for="searchInput">Bestemming</label>
-    <input id="searchInput" type="search" placeholder="Waar wil je heen?" enterkeyhint="search">
-    <button type="button" id="settingsBtn" class="icon-btn" aria-label="Vrachtwagen-instellingen">
-      <svg viewBox="0 0 24 24"><path d="M3 6h11v9H3zM14 9h4l3 3v3h-7z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="7" cy="17" r="2" fill="currentColor"/><circle cx="17" cy="17" r="2" fill="currentColor"/></svg>
-    </button>
-  </form>
-  <ul id="results" hidden></ul>
-  <div id="truckChip" class="chip"></div>
+<!-- Planmodus: van A naar B -->
+<header id="planBar" class="top">
+  <div class="ab card">
+    <div class="ab-rows">
+      <div class="ab-row">
+        <span class="pin a">A</span>
+        <label class="sr" for="fromInput">Vertrekpunt</label>
+        <input id="fromInput" type="search" placeholder="Mijn locatie" autocomplete="off" enterkeyhint="search">
+        <button type="button" id="fromMeBtn" class="mini" aria-label="Gebruik mijn locatie als vertrekpunt" hidden>
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+      </div>
+      <div class="ab-row">
+        <span class="pin b">B</span>
+        <label class="sr" for="toInput">Bestemming</label>
+        <input id="toInput" type="search" placeholder="Waar wil je heen?" autocomplete="off" enterkeyhint="search">
+      </div>
+    </div>
+    <div class="ab-side">
+      <button type="button" id="settingsBtn" class="icon-btn" aria-label="Vrachtwagen en live verkeer instellen">
+        <svg viewBox="0 0 24 24"><path d="M2 6h12v9H2zM14 9h4.5l3.5 3.5V15h-8z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="6" cy="17.5" r="2" fill="currentColor"/><circle cx="17.5" cy="17.5" r="2" fill="currentColor"/></svg>
+      </button>
+      <button type="button" id="swapBtn" class="mini" aria-label="A en B omdraaien">
+        <svg viewBox="0 0 24 24"><path d="M8 4v15M8 4L4 8M8 4l4 4M16 20V5M16 20l-4-4M16 20l4-4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </div>
+  <ul id="results" class="card" hidden></ul>
+  <div class="chips">
+    <button type="button" id="gpsChip" class="chip"><i></i><span>GPS zoeken…</span></button>
+    <button type="button" id="truckChip" class="chip"></button>
+    <button type="button" id="trafficChip" class="chip"></button>
+  </div>
 </header>
 
-<!-- Navigatiebalk: volgende manoeuvre -->
+<!-- Navigatiemodus: volgende afslag -->
 <header id="navBar" class="top" hidden>
   <div class="maneuver">
     <div id="mIcon" class="m-icon"></div>
     <div class="m-text">
-      <div id="mDist" class="m-dist">–</div>
+      <div class="m-top"><span id="mDist" class="m-dist">–</span><span id="mSigns" class="m-signs"></span></div>
       <div id="mInstr" class="m-instr">–</div>
     </div>
   </div>
-  <div id="mThen" class="m-then" hidden></div>
+  <div id="lanes" class="lanes" hidden></div>
+  <div class="nav-subs">
+    <div id="mThen" class="sub" hidden></div>
+    <div id="jamBanner" class="sub jam" hidden></div>
+  </div>
 </header>
 
-<!-- Zijknoppen -->
+<!-- Knoppen rechts -->
 <div id="fabs">
+  <button id="trafficBtn" class="fab" aria-label="Verkeer op de kaart aan/uit" title="Live verkeer">
+    <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7" r="1.8" fill="#e5412f"/><circle cx="12" cy="12" r="1.8" fill="#f5a400"/><circle cx="12" cy="17" r="1.8" fill="#2fa45a"/></svg>
+  </button>
   <button id="poiBtn" class="fab" aria-label="Truckparkings en tankstations" title="Parkings &amp; tanken">
     <svg viewBox="0 0 24 24"><path d="M6 21V4h7a4.5 4.5 0 0 1 0 9H6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>
   </button>
   <button id="voiceBtn" class="fab" aria-label="Spraak aan/uit" title="Spraak">
     <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="mute" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
-  <button id="locateBtn" class="fab" aria-label="Centreer op mijn positie" title="Mijn positie">
+  <button id="locateBtn" class="fab follow" aria-label="Centreer op mijn positie" title="Mijn positie">
     <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
   </button>
 </div>
 
-<div id="speedo" hidden><span id="speedVal">0</span><small>km/u</small></div>
+<!-- Snelheid en maximumsnelheid -->
+<div id="speedCluster" hidden>
+  <div id="limit" class="limit" hidden><span id="limitVal">80</span></div>
+  <div id="speedo"><span id="speedVal">0</span><small>km/u</small></div>
+</div>
 
-<!-- Onderpaneel: route-overzicht / navigatie-info -->
-<section id="sheet" class="panel bottom" hidden>
-  <div id="routeInfo">
+<!-- Onderpaneel -->
+<section id="sheet" class="bottom" hidden>
+  <div class="sheet-card">
     <div class="stats">
+      <div><b id="sEta">–</b><small>aankomst</small></div>
       <div><b id="sTime">–</b><small>reistijd</small></div>
       <div><b id="sDist">–</b><small>afstand</small></div>
-      <div><b id="sEta">–</b><small>aankomst</small></div>
     </div>
+    <div class="traffic-line" id="trafficLine" hidden></div>
     <p id="destName" class="dest"></p>
     <p id="routeNote" class="note"></p>
-  </div>
-  <div class="actions">
-    <button id="cancelBtn" class="btn ghost">Stop</button>
-    <button id="startBtn" class="btn primary">Start navigatie</button>
+    <div class="actions">
+      <button id="cancelBtn" class="btn ghost">Wissen</button>
+      <button id="startBtn" class="btn primary">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
+        Start
+      </button>
+    </div>
   </div>
 </section>
 
@@ -82,6 +119,11 @@
   <form method="dialog" id="settingsForm">
     <h2>Mijn vrachtwagen</h2>
     <p class="hint">De route vermijdt wegen, bruggen en tunnels die niet passen bij deze maten.</p>
+    <div class="presets">
+      <button type="button" data-p="trekker">Trekker-oplegger</button>
+      <button type="button" data-p="bakwagen">Bakwagen</button>
+      <button type="button" data-p="bestel">Bestelbus 3,5 t</button>
+    </div>
     <div class="grid">
       <label>Hoogte <span><input id="h" type="number" step="0.05" min="1" max="6" inputmode="decimal"> m</span></label>
       <label>Breedte <span><input id="w" type="number" step="0.05" min="1" max="4" inputmode="decimal"> m</span></label>
@@ -94,12 +136,28 @@
       <label><input id="toll" type="checkbox"> Tolwegen vermijden</label>
       <label><input id="ferry" type="checkbox"> Veerponten vermijden</label>
     </div>
-    <div class="presets">
-      <button type="button" data-p="trekker">Trekker-oplegger</button>
-      <button type="button" data-p="bakwagen">Bakwagen</button>
-      <button type="button" data-p="bestel">Bestelbus 3,5 t</button>
+
+    <h3>Live verkeer</h3>
+    <p class="hint">Voor files, vertraging, rijstrookadvies en maximumsnelheden gebruikt de app TomTom. Daarvoor heb je een gratis sleutel nodig (2.500 routes per dag, zonder creditcard).</p>
+    <label class="keyfield" for="ttKey">TomTom-sleutel
+      <input id="ttKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Plak hier je sleutel">
+    </label>
+    <div class="keyrow">
+      <button type="button" id="testKey" class="btn small">Sleutel testen</button>
+      <span id="keyStatus" class="keystatus"></span>
     </div>
-    <p class="hint warn">Kaartgegevens komen van OpenStreetMap en zijn niet altijd compleet. Volg altijd de verkeersborden.</p>
+    <details class="howto">
+      <summary>Hoe kom ik aan een sleutel?</summary>
+      <ol>
+        <li>Open <a href="https://developer.tomtom.com/user/register" target="_blank" rel="noopener">developer.tomtom.com</a> en maak een gratis account aan.</li>
+        <li>Bevestig je e-mailadres en log in.</li>
+        <li>Ga naar <b>Dashboard › Keys</b>. Daar staat al een sleutel klaar ("My first API key").</li>
+        <li>Kopieer die sleutel en plak hem hierboven. Tik op <b>Opslaan</b>.</li>
+      </ol>
+      <p>De sleutel blijft alleen op deze iPhone bewaard.</p>
+    </details>
+
+    <p class="hint warn">Kaartgegevens zijn niet altijd compleet. Volg altijd de verkeersborden.</p>
     <div class="actions">
       <button value="cancel" class="btn ghost">Annuleren</button>
       <button value="ok" id="saveSettings" class="btn primary">Opslaan</button>
@@ -110,6 +168,6 @@
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>
