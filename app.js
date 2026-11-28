@@ -15,6 +15,10 @@ const API = {
 const params = new URLSearchParams(location.search);
 const DEMO = params.has('demo');                      // ?demo of ?demo=4 (4x sneller) simuleert rijden
 const DEMO_SPEEDUP = Math.max(1, Number(params.get('demo')) || 1);
+// Testhulp: ?to=lat,lon zet een bestemming, &autostart=1 start meteen de navigatie.
+const AUTO_TO = (params.get('to') || '').split(',').map(Number);
+const AUTO_START = params.has('autostart');
+let autoDone = false;
 const LIVE_CHECK_MS = 120000;                         // elke 2 minuten verkeer opnieuw bekijken
 const $ = (id) => document.getElementById(id);
 // In de iPhone-app (TruckRoute.ipa) praten we met de app zelf voor GPS en spraak.
@@ -273,6 +277,9 @@ function onPosition(p) {
   setGps('ok', p.acc ?? 0);
   updateMe();
   if (first && !state.route) { map.jumpTo({ center: pt(p), zoom: 15 }); }
+  if (first && AUTO_TO.length === 2 && AUTO_TO.every(Number.isFinite)) {
+    setTimeout(() => setDest({ lat: AUTO_TO[0], lon: AUTO_TO[1], name: 'Testbestemming' }), 1500);
+  }
   if (state.pendingRoute && state.dest) { state.pendingRoute = false; planRoute(); }
   if (state.navigating && state.route) track();
   camera();
@@ -597,6 +604,7 @@ function setRoute(rt) {
   if (rt.hasFerry) notes.push('bevat een veerpont');
   $('routeNote').textContent = notes.length ? `Let op: route ${notes.join(' en ')}.` : '';
   if (state.poiOn && !state.navigating) loadPois();
+  if (AUTO_START && !autoDone && !state.navigating) { autoDone = true; setTimeout(startNav, 1500); }
 }
 function drawRoute() {
   const rt = state.route;

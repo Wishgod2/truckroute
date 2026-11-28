@@ -1,0 +1,70 @@
+name: iPhone-app testen in simulator
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bouwen voor de simulator
+        run: |
+          mkdir -p ios/www
+          cp -R index.html app.js style.css manifest.webmanifest icons vendor ios/www/
+          brew install xcodegen
+          cd ios && xcodegen generate
+          xcodebuild -project TruckRoute.xcodeproj -scheme TruckRoute -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build | tail -20
+
+      - name: Simulator starten en app testen
+        run: |
+          set -x
+          mkdir -p results
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k in sorted(d, reverse=True) if 'iOS' in k for x in d[k] if 'iPhone' in x['name'] and 'SE' not in x['name']))")
+          xcrun simctl list devices available | grep "$UDID" > results/device.txt
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          APP=ios/build/Build/Products/Debug-iphonesimulator/TruckRoute.app
+          BID=com.wishgod2.truckroute
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl privacy "$UDID" grant location "$BID" || true
+          xcrun simctl privacy "$UDID" grant location-always "$BID" || true
+          xcrun simctl location "$UDID" set 52.0907,5.1214 || true
+          xcrun simctl spawn "$UDID" log stream --style compact --predicate 'process == "TruckRoute"' > results/log.txt 2>&1 &
+          LOGPID=$!
+
+          # Test 1: gewone start met de GPS van de simulator
+          xcrun simctl launch "$UDID" "$BID"
+          sleep 25
+          xcrun simctl io "$UDID" screenshot results/1-start.png
+
+          # Test 2: echte route Utrecht -> Rotterdam (Maasvlakte) en navigatie starten (gesimuleerd rijden)
+          xcrun simctl terminate "$UDID" "$BID" || true
+          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=6&to=51.9550,4.0330"
+          sleep 25
+          xcrun simctl io "$UDID" screenshot results/2-route.png
+          sleep 20
+          xcrun simctl io "$UDID" screenshot results/3-navigatie.png
+
+          # Test 3: zonder internetpagina (ingebouwde kopie)
+          xcrun simctl terminate "$UDID" "$BID" || true
+          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/bestaat-niet-xyz/"
+          sleep 15
+          xcrun simctl io "$UDID" screenshot results/4-reservekopie.png
+          kill $LOGPID || true
+
+      - name: Resultaten opslaan op branch test-results
+        if: always()
+        run: |
+          cd results 2>/dev/null || exit 0
+          git init -q -b test-results
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "Simulatortest $GITHUB_SHA"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-results

@@ -44,6 +44,14 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         config.mediaTypesRequiringUserActionForPlayback = []
         let ucc = WKUserContentController()
         ucc.add(WeakHandler(self), name: "truckroute")
+        // JavaScript-fouten doorsturen naar het iOS-logboek (handig bij testen).
+        let hook = """
+        (function(){var post=function(t){try{window.webkit.messageHandlers.truckroute.postMessage({type:'log',text:String(t)})}catch(e){}};
+        window.addEventListener('error',function(e){post('error: '+e.message+' @'+e.filename+':'+e.lineno)});
+        window.addEventListener('unhandledrejection',function(e){post('rejection: '+(e.reason&&e.reason.message||e.reason))});
+        var ce=console.error;console.error=function(){post('console.error: '+Array.prototype.join.call(arguments,' '));ce.apply(console,arguments)};})();
+        """
+        ucc.addUserScript(WKUserScript(source: hook, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.userContentController = ucc
 
         webView = WKWebView(frame: .zero, configuration: config)
@@ -66,7 +74,9 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         speech.delegate = self
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .voicePrompt,
                                                          options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
-        webView.load(URLRequest(url: Self.remote, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 12))
+        // Voor tests kan een ander adres worden meegegeven: -startURL https://...
+        let start = UserDefaults.standard.string(forKey: "startURL").flatMap(URL.init(string:)) ?? Self.remote
+        webView.load(URLRequest(url: start, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 12))
     }
 
     // MARK: Ingebouwde kopie als er geen internet is
@@ -77,7 +87,11 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        NSLog("[TruckRoute] laden mislukt: %@", error.localizedDescription)
         loadFallback()
+    }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        NSLog("[TruckRoute] pagina geladen: %@", webView.url?.absoluteString ?? "?")
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { loadFallback() }
@@ -110,6 +124,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         case "startGps": startGps()
         case "speak": if let text = body["text"] as? String { say(text) }
         case "nav": setNavigating((body["on"] as? Bool) ?? false)
+        case "log": NSLog("[TruckRoute web] %@", (body["text"] as? String) ?? "")
         default: break
         }
     }
