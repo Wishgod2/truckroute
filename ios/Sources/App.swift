@@ -1,0 +1,170 @@
+import UIKit
+import WebKit
+import CoreLocation
+import AVFoundation
+
+/// TruckRoute als iPhone-app: de web-app in een WKWebView, met GPS en spraak van iOS zelf,
+/// zodat de navigatie ook doorloopt als het scherm uit staat.
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        window = UIWindow(frame: UIScreen.main.bounds)
+        window?.rootViewController = WebViewController()
+        window?.makeKeyAndVisible()
+        return true
+    }
+}
+
+/// Voorkomt een geheugenlek tussen WKUserContentController en de controller.
+final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var target: WKScriptMessageHandler?
+    init(_ target: WKScriptMessageHandler) { self.target = target }
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        target?.userContentController(c, didReceive: m)
+    }
+}
+
+final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate,
+                               CLLocationManagerDelegate, AVSpeechSynthesizerDelegate {
+    /// Online versie: updates komen vanzelf binnen. Zonder internet valt de app terug op de ingebouwde kopie.
+    static let remote = URL(string: "https://wishgod2.github.io/truckroute/")!
+
+    private var webView: WKWebView!
+    private let location = CLLocationManager()
+    private let speech = AVSpeechSynthesizer()
+    private var usedFallback = false
+    private var wantsGps = false
+
+    override func loadView() {
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        let ucc = WKUserContentController()
+        ucc.add(WeakHandler(self), name: "truckroute")
+        config.userContentController = ucc
+
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.bounces = false
+        webView.isOpaque = false
+        webView.backgroundColor = UIColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 1)
+        if #available(iOS 16.4, *) { webView.isInspectable = true }
+        view = webView
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        location.delegate = self
+        location.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        location.activityType = .automotiveNavigation
+        location.pausesLocationUpdatesAutomatically = false
+        speech.delegate = self
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .voicePrompt,
+                                                         options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        webView.load(URLRequest(url: Self.remote, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 12))
+    }
+
+    // MARK: Ingebouwde kopie als er geen internet is
+    private func loadFallback() {
+        guard !usedFallback,
+              let url = Bundle.main.url(forResource: "index", withExtension: "html", subdirectory: "www") else { return }
+        usedFallback = true
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadFallback()
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { loadFallback() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        webView.reload()
+    }
+
+    // Links naar andere sites (zoals TomTom) openen in Safari.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, action.targetFrame?.isMainFrame == true,
+           url.scheme == "https", url.host != Self.remote.host {
+            UIApplication.shared.open(url)
+            decisionHandler(.cancel)
+            return
+        }
+        decisionHandler(.allow)
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if let url = action.request.url { UIApplication.shared.open(url) }
+        return nil
+    }
+
+    // MARK: Berichten van de web-app
+    func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
+        switch type {
+        case "startGps": startGps()
+        case "speak": if let text = body["text"] as? String { say(text) }
+        case "nav": setNavigating((body["on"] as? Bool) ?? false)
+        default: break
+        }
+    }
+
+    private func startGps() {
+        wantsGps = true
+        switch location.authorizationStatus {
+        case .notDetermined: location.requestWhenInUseAuthorization()
+        case .denied, .restricted: send("window.__nativeGpsError && window.__nativeGpsError(1)")
+        default: location.startUpdatingLocation()
+        }
+    }
+
+    private func setNavigating(_ on: Bool) {
+        UIApplication.shared.isIdleTimerDisabled = on
+        location.allowsBackgroundLocationUpdates = on
+        location.showsBackgroundLocationIndicator = on
+    }
+
+    // MARK: Locatie
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        switch manager.authorizationStatus {
+        case .authorizedAlways, .authorizedWhenInUse:
+            if wantsGps { manager.startUpdatingLocation() }
+        case .denied, .restricted:
+            send("window.__nativeGpsError && window.__nativeGpsError(1)")
+        default: break
+        }
+    }
+
+    func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let l = locations.last, l.horizontalAccuracy >= 0 else { return }
+        let heading = l.course >= 0 ? String(l.course) : "null"
+        let speed = l.speed >= 0 ? String(l.speed) : "null"
+        send("window.__nativePos && window.__nativePos({lon:\(l.coordinate.longitude),lat:\(l.coordinate.latitude),heading:\(heading),speed:\(speed),acc:\(l.horizontalAccuracy)})")
+    }
+
+    func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}
+
+    private func send(_ js: String) {
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
+    // MARK: Spraak
+    private func say(_ text: String) {
+        let u = AVSpeechUtterance(string: text)
+        u.voice = AVSpeechSynthesisVoice(language: "nl-NL")
+        try? AVAudioSession.sharedInstance().setActive(true)
+        speech.stopSpeaking(at: .immediate)
+        speech.speak(u)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        if !synthesizer.isSpeaking {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+}

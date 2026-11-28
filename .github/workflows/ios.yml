@@ -1,0 +1,52 @@
+name: iPhone-app bouwen
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Webbestanden in de app zetten
+        run: |
+          mkdir -p ios/www
+          cp -R index.html app.js style.css manifest.webmanifest icons vendor ios/www/
+
+      - name: Xcode-project maken
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+
+      - name: Bouwen (zonder ondertekening)
+        run: |
+          cd ios
+          xcodebuild -project TruckRoute.xcodeproj -scheme TruckRoute -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: IPA maken
+        run: |
+          cd ios
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/TruckRoute.app Payload/
+          zip -qry ../TruckRoute.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TruckRoute-ipa
+          path: TruckRoute.ipa
+
+      - name: Downloadlink bijwerken
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete app --yes --cleanup-tag || true
+          gh release create app TruckRoute.ipa --target "$GITHUB_SHA" --title "TruckRoute iPhone-app" \
+            --notes "Niet-ondertekende IPA. Onderteken hem met je eigen certificaat, bijvoorbeeld in Feather of ESign." --latest

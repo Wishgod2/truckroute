@@ -17,6 +17,9 @@ const DEMO = params.has('demo');                      // ?demo of ?demo=4 (4x sn
 const DEMO_SPEEDUP = Math.max(1, Number(params.get('demo')) || 1);
 const LIVE_CHECK_MS = 120000;                         // elke 2 minuten verkeer opnieuw bekijken
 const $ = (id) => document.getElementById(id);
+// In de iPhone-app (TruckRoute.ipa) praten we met de app zelf voor GPS en spraak.
+const NATIVE = !!window.webkit?.messageHandlers?.truckroute;
+const native = (msg) => { try { window.webkit.messageHandlers.truckroute.postMessage(msg); } catch { /* geen app */ } };
 
 /* ---------- Instellingen ---------- */
 const PRESETS = {
@@ -121,7 +124,9 @@ function pickVoice() {
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function speak(text, force = false) {
-  if (!text || !('speechSynthesis' in window) || (!cfg.voice && !force)) return;
+  if (!text || (!cfg.voice && !force)) return;
+  if (NATIVE) { native({ type: 'speak', text }); return; }
+  if (!('speechSynthesis' in window)) return;
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'nl-NL'; if (nlVoice) u.voice = nlVoice;
   speechSynthesis.cancel();
@@ -274,6 +279,12 @@ function onPosition(p) {
 }
 function startGps() {
   if (DEMO) { onPosition({ lon: 5.1214, lat: 52.0907, heading: 0, speed: 0, acc: 5 }); return; }
+  if (NATIVE) {
+    window.__nativePos = (p) => { if (!state.demoTimer) onPosition(p); };
+    window.__nativeGpsError = () => { setGps('geweigerd'); gpsHelp(); };
+    native({ type: 'startGps' });
+    return;
+  }
   if (!('geolocation' in navigator)) { setGps('fout'); return; }
   navigator.geolocation.watchPosition((g) => {
     if (state.demoTimer) return;
@@ -285,6 +296,7 @@ function startGps() {
   }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
 }
 function gpsHelp() {
+  if (NATIVE) { toast('Zet locatie aan: Instellingen › TruckRoute › Locatie › "Tijdens gebruik" en "Nauwkeurige locatie".', 9000); return; }
   toast('Zet locatie aan: Instellingen › Privacy en beveiliging › Locatievoorzieningen › Safari-websites › "Tijdens gebruik" en "Nauwkeurige locatie". Herlaad daarna de app.', 9000);
 }
 $('gpsChip').addEventListener('click', () => {
@@ -760,6 +772,7 @@ async function startNav() {
   if (!state.route) return;
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
+  native({ type: 'nav', on: true });
   document.body.classList.add('navigating');
   showSheet('nav');
   $('navBar').hidden = false; $('speedCluster').hidden = false;
@@ -782,6 +795,7 @@ async function startNav() {
 }
 function stopNav(clear = false) {
   state.navigating = false; state.viaPending = false;
+  native({ type: 'nav', on: false });
   document.body.classList.remove('navigating');
   $('navBar').hidden = true; $('speedCluster').hidden = true;
   stopDemo(); clearInterval(state.liveTimer);
