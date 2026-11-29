@@ -288,7 +288,32 @@ async function applyMapStyle() {
   }
   toast('De kaart kan niet worden geladen. Controleer je internet, of sla eerst kaarten op voor offline gebruik.', 6000);
 }
-map.on('style.load', () => { add3dBuildings(); addRouteLayers(); applyTrafficLayer(); applySatellite(); });
+map.on('style.load', () => { add3dBuildings(); addHouseNumbers(); addRouteLayers(); applyTrafficLayer(); applySatellite(); });
+
+/* ---------- Huisnummers (uit de kaartgegevens, vanaf straatniveau) ---------- */
+function addHouseNumbers() {
+  const style = map.getStyle();
+  if (!style || map.getLayer('tr-housenr')) return;
+  const layers = style.layers || [];
+  const src = layers.find((l) => l['source-layer'] === 'building')?.source
+    || Object.keys(style.sources || {}).find((k) => style.sources[k].type === 'vector');
+  if (!src) return;
+  // Zelfde lettertype als de straatnamen, zodat het zeker beschikbaar is.
+  const font = layers.map((l) => l.layout?.['text-font']).find((f) => Array.isArray(f) && f.every((x) => typeof x === 'string')) || ['Noto Sans Regular'];
+  try {
+    map.addLayer({
+      id: 'tr-housenr', type: 'symbol', source: src, 'source-layer': 'housenumber', minzoom: 16.5,
+      layout: { 'text-field': ['get', 'housenumber'], 'text-font': font,
+        'text-size': ['interpolate', ['linear'], ['zoom'], 16.5, 10, 19, 13], 'text-padding': 2, 'text-allow-overlap': false },
+      paint: houseNumberPaint(),
+    });
+  } catch { /* kaartstijl zonder huisnummers */ }
+}
+function houseNumberPaint() {
+  if (cfg.satellite) return { 'text-color': '#ffffff', 'text-halo-color': 'rgba(0,0,0,.75)', 'text-halo-width': 1.4 };
+  return isDark() ? { 'text-color': '#c7ced6', 'text-halo-color': '#151a20', 'text-halo-width': 1.2 }
+    : { 'text-color': '#6b6258', 'text-halo-color': '#ffffff', 'text-halo-width': 1.2 };
+}
 
 /* ---------- Satellietbeeld ---------- */
 // Nederland: luchtfoto's van de overheid (PDOK, zeer scherp). Elders: Esri World Imagery.
@@ -303,6 +328,7 @@ function applySatellite() {
   const layers = map.getStyle().layers || [];
   // 3D-gebouwen verbergen boven een luchtfoto
   layers.filter((l) => l.type === 'fill-extrusion').forEach((l) => map.setLayoutProperty(l.id, 'visibility', cfg.satellite ? 'none' : 'visible'));
+  if (map.getLayer('tr-housenr')) Object.entries(houseNumberPaint()).forEach(([k, v]) => map.setPaintProperty('tr-housenr', k, v));
   if (!cfg.satellite) return;
   const before = layers.find((l) => l.type === 'symbol')?.id || (map.getLayer('tt-flow') ? 'tt-flow' : map.getLayer('route-alts-casing') ? 'route-alts-casing' : undefined);
   map.addSource('sat-esri', { type: 'raster', tiles: [SAT.esri], tileSize: 256, maxzoom: 19, attribution: 'Satellietbeeld © Esri, Maxar, Earthstar Geographics' });
