@@ -67,6 +67,7 @@ const state = {
   viaPending: false,    // eerst naar A rijden?
   route: null,
   routes: [], sel: 0,
+  stops: [], navStops: [], addingStop: false,
   navigating: false,
   follow: true,
   idx: 0, along: 0, offCount: 0, lastReroute: 0, rerouting: false,
@@ -358,8 +359,7 @@ $('gpsChip').addEventListener('click', () => {
 
 /* ---------- Zoeken (A en B) ---------- */
 let searchTimer, searchAbort;
-for (const [id, field] of [['fromInput', 'from'], ['toInput', 'to']]) {
-  const inp = $(id);
+function bindSearch(inp, field) {
   inp.addEventListener('focus', () => { state.activeField = field; });
   inp.addEventListener('input', () => {
     state.activeField = field;
@@ -371,6 +371,8 @@ for (const [id, field] of [['fromInput', 'from'], ['toInput', 'to']]) {
   });
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const q = inp.value.trim(); if (q) search(q); } });
 }
+bindSearch($('fromInput'), 'from');
+bindSearch($('toInput'), 'to');
 async function search(q) {
   searchAbort?.abort();
   searchAbort = new AbortController();
@@ -404,8 +406,10 @@ function renderResults(features) {
     const choose = () => {
       ul.hidden = true;
       const place = { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: sub ? `${title}, ${sub}` : title };
-      if (state.activeField === 'from') { $('fromInput').value = title; $('fromInput').blur(); setFrom(place); }
-      else { $('toInput').value = title; $('toInput').blur(); setDest(place); }
+      document.activeElement?.blur?.();
+      if (state.activeField === 'from') { $('fromInput').value = title; setFrom(place); }
+      else if (state.activeField.startsWith('stop')) { setStop(Number(state.activeField.slice(4)), place); }
+      else { $('toInput').value = title; setDest(place); }
     };
     li.addEventListener('click', choose);
     li.addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(); });
@@ -420,6 +424,59 @@ function setFrom(place) {
   if (state.dest) planRoute();
 }
 $('fromMeBtn').addEventListener('click', () => setFrom(null));
+
+/* ---------- Tussenstops ---------- */
+const MAX_STOPS = 5;
+let stopMarkers = [];
+const shortName = (n) => (n || '').split(',')[0];
+function renderStops() {
+  const box = $('stopRows');
+  box.replaceChildren();
+  const rows = state.addingStop ? [...state.stops, null] : state.stops;
+  rows.forEach((st, i) => {
+    const row = document.createElement('div'); row.className = 'ab-row';
+    const pin = document.createElement('span'); pin.className = 'pin stop'; pin.textContent = i + 1;
+    const inp = document.createElement('input');
+    inp.type = 'search'; inp.autocomplete = 'off'; inp.enterKeyHint = 'search'; inp.id = `stopInput${i}`;
+    inp.placeholder = 'Tussenstop zoeken…'; inp.setAttribute('aria-label', `Tussenstop ${i + 1}`);
+    inp.value = st ? shortName(st.name) : '';
+    bindSearch(inp, `stop${i}`);
+    const del = document.createElement('button');
+    del.type = 'button'; del.className = 'mini del'; del.setAttribute('aria-label', `Tussenstop ${i + 1} verwijderen`);
+    del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    del.addEventListener('click', () => removeStop(i));
+    row.append(pin, inp, del);
+    box.append(row);
+  });
+  $('addStopBtn').hidden = !state.dest || state.addingStop || state.stops.length >= MAX_STOPS || state.navigating;
+  stopMarkers.forEach((m) => m.remove());
+  stopMarkers = state.stops.map((st, i) => {
+    const el = document.createElement('div'); el.className = 'stopmark'; el.textContent = i + 1;
+    return new maplibregl.Marker({ element: el }).setLngLat(pt(st)).addTo(map);
+  });
+  setTimeout(syncSheetHeight, 0);
+}
+function setStop(i, place) {
+  if (i >= state.stops.length) state.stops.push(place); else state.stops[i] = place;
+  state.addingStop = false;
+  renderStops();
+  if (state.dest) planRoute();
+}
+function removeStop(i) {
+  if (i >= state.stops.length) state.addingStop = false; else state.stops.splice(i, 1);
+  renderStops();
+  if (state.dest) planRoute();
+}
+function addStopPlace(place) {
+  if (state.stops.length >= MAX_STOPS) { toast(`Je kunt maximaal ${MAX_STOPS} tussenstops toevoegen.`); return false; }
+  state.stops.push(place); renderStops();
+  toast(`Tussenstop ${state.stops.length} toegevoegd: ${shortName(place.name)}`);
+  return true;
+}
+$('addStopBtn').addEventListener('click', () => {
+  state.addingStop = true; renderStops();
+  const inp = $(`stopInput${state.stops.length}`); inp?.focus();
+});
 $('swapBtn').addEventListener('click', () => {
   if (!state.dest) { toast('Kies eerst een bestemming.'); return; }
   const oldFrom = state.from || (state.pos ? { lon: state.pos.lon, lat: state.pos.lat, name: 'Mijn locatie' } : null);
@@ -431,6 +488,7 @@ $('swapBtn').addEventListener('click', () => {
   $('toInput').value = state.dest.name.split(',')[0];
   $('fromMeBtn').hidden = false;
   fromMarker.setLngLat(pt(state.from)).addTo(map);
+  state.stops.reverse(); renderStops();
   setDest(state.dest);
 });
 
@@ -678,6 +736,7 @@ function timeLeft(rt, along) {
 /* ---------- Plannen ---------- */
 function setDest(d) {
   state.dest = d;
+  $('addStopBtn').hidden = state.stops.length >= MAX_STOPS || state.navigating;
   destMarker.setLngLat(pt(d)).addTo(map);
   $('destName').textContent = d.name;
   if (!state.from && !state.pos) {
@@ -690,7 +749,7 @@ function setDest(d) {
 }
 function planPoints() {
   const a = state.from ? pt(state.from) : pt(state.pos);
-  return [a, pt(state.dest)];
+  return [a, ...state.stops.map(pt), pt(state.dest)];
 }
 async function planRoute() {
   if (!state.dest || (!state.from && !state.pos)) return;
@@ -701,10 +760,8 @@ async function planRoute() {
     state.routes = routes;
     labelRoutes(routes);
     selectRoute(0);
-    const b = new maplibregl.LngLatBounds(routes[0].coords[0], routes[0].coords[0]);
-    routes.forEach((rt) => rt.coords.forEach((c) => b.extend(c)));
     setFollow(false);
-    map.fitBounds(b, { padding: { top: 190, bottom: 280, left: 40, right: 80 }, maxZoom: 15, bearing: 0, pitch: 0, duration: 800 });
+    setTimeout(fitRoutes, 60);
   } catch (err) {
     state.route = null; state.routes = []; drawRoute(); drawAlts(); renderAlts(); clearStats();
     $('routeNote').textContent = routeError(err);
@@ -773,6 +830,17 @@ function renderAlts() {
   });
 }
 
+// Alle routes in beeld, tussen de zoekbalk en het onderpaneel.
+function fitRoutes() {
+  const routes = (state.routes?.length ? state.routes : state.route ? [state.route] : []).filter((r) => r.coords?.length > 1);
+  if (!routes.length || state.navigating) return;
+  const b = new maplibregl.LngLatBounds(routes[0].coords[0], routes[0].coords[0]);
+  routes.forEach((rt) => rt.coords.forEach((c) => b.extend(c)));
+  const top = $('planBar').getBoundingClientRect().bottom + 16;
+  const sh = $('sheet').hidden ? 0 : $('sheet').getBoundingClientRect().height;
+  const bottom = Math.min(innerHeight - top - 80, sh + 16);
+  map.fitBounds(b, { padding: { top, bottom: Math.max(20, bottom), left: 30, right: 80 }, maxZoom: 15, bearing: 0, pitch: 0, duration: 700 });
+}
 function routeError(err) {
   if (err.code === 442 || err.code === 443 || err.code === 'NOROUTE') return 'Geen route gevonden die past bij de maten en het gewicht van je vrachtwagen.';
   if (err.code === 171 || err.code === 170) return 'De bestemming ligt te ver van een berijdbare weg.';
@@ -842,6 +910,11 @@ function track() {
   state.along = along;
   const remain = Math.max(0, rt.total - along);
 
+  if (!state.viaPending && state.navStops.length && dist(P, pt(state.navStops[0])) < 60) {
+    const done = state.navStops.shift();
+    speak(`Tussenstop bereikt: ${shortName(done.name)}.`);
+    toast(`Tussenstop bereikt: ${shortName(done.name)}`, 5000);
+  }
   if (state.viaPending && state.from && dist(P, pt(state.from)) < 60) {
     state.viaPending = false; speak('Je bent bij je vertrekpunt. We rijden nu naar de bestemming.');
   }
@@ -925,7 +998,8 @@ function announce(step, dm) {
 }
 function navPoints() {
   const p = pt(state.pos);
-  return state.viaPending && state.from ? [p, pt(state.from), pt(state.dest)] : [p, pt(state.dest)];
+  const via = state.viaPending && state.from ? [pt(state.from)] : [];
+  return [p, ...via, ...state.navStops.map(pt), pt(state.dest)];
 }
 async function reroute(reason) {
   if (state.rerouting || Date.now() - state.lastReroute < 15000) return;
@@ -968,6 +1042,8 @@ async function startNav() {
   if (!state.route) return;
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
+  state.navStops = [...state.stops];
+  document.body.classList.remove('sheet-min');
   native({ type: 'nav', on: true });
   setTimeout(syncSheetHeight, 50);
   document.body.classList.add('navigating');
@@ -1005,6 +1081,8 @@ function stopNav(clear = false) {
 }
 function clearAll() {
   state.dest = null; state.route = null; state.routes = []; state.pendingRoute = false;
+  state.stops = []; state.addingStop = false; renderStops();
+  document.body.classList.remove('sheet-min');
   destMarker.remove(); drawRoute(); drawAlts(); renderAlts(); showSheet('none');
   $('toInput').value = '';
   if (state.poiOn) clearPois();
@@ -1112,6 +1190,19 @@ function addPoi(tags, lon, lat) {
     } else setDest(place);
   });
   box.append(go);
+  if (state.dest) {
+    const add = document.createElement('button'); add.type = 'button'; add.className = 'ghost'; add.textContent = 'Als tussenstop';
+    add.addEventListener('click', () => {
+      popup.remove();
+      const place = { lon, lat, name: tags.name || kind.label };
+      if (state.navigating) {
+        state.navStops.unshift(place); state.stops.unshift(place);
+        toast(`Tussenstop toegevoegd: ${shortName(place.name)}`);
+        state.lastReroute = 0; reroute('poi');
+      } else if (addStopPlace(place)) planRoute();
+    });
+    box.append(add);
+  }
   const popup = new maplibregl.Popup({ offset: 18, maxWidth: '280px' }).setDOMContent(box);
   state.poiMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).setPopup(popup).addTo(map));
 }
@@ -1245,6 +1336,40 @@ $('resetTolls').addEventListener('click', () => {
 $('costLine').addEventListener('click', () => {
   openSettings(); const sec = $('costSection'); sec.scrollIntoView({ block: 'start' });
 });
+
+/* ---------- Onderpaneel in- en uitklappen ---------- */
+function setSheetMin(on) {
+  document.body.classList.toggle('sheet-min', on);
+  $('grab').setAttribute('aria-expanded', String(!on));
+  setTimeout(() => { syncSheetHeight(); fitRoutes(); }, 220);
+}
+(() => {
+  const grab = $('grab'), sheet = $('sheet');
+  let y0 = null, dy = 0, moved = false;
+  const start = (y) => { y0 = y; dy = 0; moved = false; sheet.classList.add('dragging'); };
+  const move = (y) => {
+    if (y0 == null) return;
+    dy = y - y0; if (Math.abs(dy) > 6) moved = true;
+    const min = document.body.classList.contains('sheet-min');
+    sheet.style.transform = `translateY(${min ? Math.min(0, dy) * 0.4 : Math.max(0, dy)}px)`;
+  };
+  const end = () => {
+    if (y0 == null) return;
+    sheet.classList.remove('dragging'); sheet.style.transform = '';
+    const min = document.body.classList.contains('sheet-min');
+    if (!moved) setSheetMin(!min);
+    else if (!min && dy > 50) setSheetMin(true);
+    else if (min && dy < -30) setSheetMin(false);
+    y0 = null;
+  };
+  grab.addEventListener('touchstart', (e) => start(e.touches[0].clientY), { passive: true });
+  grab.addEventListener('touchmove', (e) => { move(e.touches[0].clientY); e.preventDefault(); }, { passive: false });
+  grab.addEventListener('touchend', (e) => { e.preventDefault(); end(); }); // geen extra muisklik na een tik
+  grab.addEventListener('mousedown', (e) => { start(e.clientY); const mm = (ev) => move(ev.clientY);
+    const mu = () => { end(); removeEventListener('mousemove', mm); removeEventListener('mouseup', mu); };
+    addEventListener('mousemove', mm); addEventListener('mouseup', mu); });
+  grab.addEventListener('click', (e) => { if (e.detail === 0) setSheetMin(!document.body.classList.contains('sheet-min')); }); // toetsenbord
+})();
 
 /* ---------- Start ---------- */
 // Knoppen en meldingen schuiven mee met de hoogte van het onderpaneel.

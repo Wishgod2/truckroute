@@ -33,6 +33,11 @@ Tik op een kaartje of op een grijze lijn om die route te kiezen. Verbruik, diese
 toltarieven per land stel je in bij het vrachtwagen-icoon › Kosten. De tol is een schatting
 op basis van snelwegkilometers per land.
 
+## Tussenstops en het onderpaneel
+- Tik op **+ Tussenstop** onder de bestemming om tot 5 stops toe te voegen. Bij een truckparking
+  of tankstation op de kaart kun je ook **Als tussenstop** kiezen.
+- Sleep het streepje boven het onderpaneel naar beneden om het in te klappen, of tik erop.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).
