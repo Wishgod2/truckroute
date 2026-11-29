@@ -150,14 +150,30 @@ function pickVoice() {
   nlVoice = vs.find((v) => v.lang === 'nl-NL') || vs.find((v) => v.lang?.startsWith('nl')) || null;
 }
 if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function speak(text, force = false) {
-  if (!text || (!cfg.voice && !force)) return;
-  if (NATIVE) { native({ type: 'speak', text }); return; }
-  if (!('speechSynthesis' in window)) return;
+// prio 'turn' = afslag/aankomst: onderbreekt een melding, maar nooit een andere afslag.
+// prio 'info' = file, flitser, herberekenen: sluit achteraan aan, en vervalt als er al veel wacht.
+const voiceQ = [];
+function enqueueSpeech(text, prio) {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'nl-NL'; if (nlVoice) u.voice = nlVoice;
-  speechSynthesis.cancel();
+  const item = { prio, text };
+  const done = () => { const i = voiceQ.indexOf(item); if (i >= 0) voiceQ.splice(i, 1); };
+  u.onend = done; u.onerror = done;
+  voiceQ.push(item);
   speechSynthesis.speak(u);
+}
+function speak(text, force = false, prio = 'turn') {
+  if (!text || (!cfg.voice && !force)) return;
+  if (NATIVE) { native({ type: 'speak', text, prio }); return; }
+  if (!('speechSynthesis' in window)) return;
+  if (prio === 'info' && voiceQ.length >= 2) return; // geen achterstand aan meldingen opbouwen
+  if (prio === 'turn' && voiceQ.some((q) => q.prio === 'info')) {
+    // Meldingen eruit; afslagen die nog wachtten blijven, en de nieuwe afslag sluit aan.
+    const turns = voiceQ.filter((q) => q.prio === 'turn').map((q) => q.text);
+    voiceQ.length = 0; speechSynthesis.cancel();
+    turns.forEach((t) => enqueueSpeech(t, 'turn'));
+  }
+  enqueueSpeech(text, prio);
 }
 
 /* ---------- Iconen ---------- */
@@ -191,11 +207,17 @@ function laneSvg(dir) {
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => (cfg.theme === 'dark' ? true : cfg.theme === 'light' ? false : darkQuery.matches);
 /* ---------- Offline kaarten: kaartstukjes bewaren op het toestel ---------- */
+const TILE_MAX_AGE = 30 * 864e5; // na 30 dagen een opgeslagen stukje op de achtergrond vernieuwen
+// Elk item: { ts: opslagmoment, b: gegevens, keep: zelf opgeslagen (route/gebied) }
 const tileDB = (() => {
   let dbp;
   const open = () => dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('truckroute-tiles', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('t');
+    const r = indexedDB.open('truckroute-tiles', 2);
+    r.onupgradeneeded = () => {
+      const db = r.result;
+      if (db.objectStoreNames.contains('t')) db.deleteObjectStore('t'); // oude opslag zonder datum
+      db.createObjectStore('t').createIndex('ts', 'ts');
+    };
     r.onsuccess = () => res(r.result);
     r.onerror = () => rej(r.error);
   }));
@@ -210,26 +232,61 @@ const tileDB = (() => {
     });
   };
   return {
-    get: (k) => run('readonly', (st) => st.get(k)),
-    put: (k, v) => run('readwrite', (st) => st.put(v, k)),
+    entry: (k) => run('readonly', (st) => st.get(k)),
+    get: async (k) => (await run('readonly', (st) => st.get(k)))?.b,
+    put: (k, b, keep = false) => run('readwrite', (st) => st.put({ ts: Date.now(), b, keep }, k)),
     count: () => run('readonly', (st) => st.count()),
     clear: () => run('readwrite', (st) => st.clear()),
+    // De oudste automatisch bewaarde stukjes weggooien; zelf opgeslagen kaarten blijven staan.
+    async evict(n) {
+      const db = await open();
+      return new Promise((res) => {
+        const t = db.transaction('t', 'readwrite');
+        let removed = 0;
+        t.objectStore('t').index('ts').openCursor().onsuccess = (e) => {
+          const c = e.target.result;
+          if (!c || removed >= n) return;
+          if (!c.value.keep) { c.delete(); removed++; }
+          c.continue();
+        };
+        t.oncomplete = () => res(removed);
+        t.onerror = () => res(removed);
+      });
+    },
   };
 })();
 const AUTO_CACHE_MAX = 40000; // bekeken kaartstukjes die we hooguit automatisch bewaren
-let tileCount = 0;
+let tileCount = 0, evicting = false;
 tileDB.count().then((n) => { tileCount = n; }).catch(() => {});
+async function autoStore(url, buf) {
+  if (tileCount >= AUTO_CACHE_MAX && !evicting) {
+    evicting = true;
+    try { const n = await tileDB.evict(4000); tileCount = Math.max(0, tileCount - n); } catch { /* */ }
+    evicting = false;
+  }
+  if (tileCount < AUTO_CACHE_MAX) { tileCount++; tileDB.put(url, buf).catch(() => {}); }
+}
+const refreshing = new Set();
+function refreshTile(url, keep) {
+  if (refreshing.has(url) || refreshing.size >= 4 || navigator.onLine === false) return;
+  refreshing.add(url);
+  fetch(url).then(async (r) => { if (r.ok) await tileDB.put(url, await r.arrayBuffer(), keep); })
+    .catch(() => {}).finally(() => refreshing.delete(url));
+}
 // Alle kaartverzoeken lopen via 'offl://': eerst kijken of het stukje al op het toestel staat.
 maplibregl.addProtocol('offl', async (params, abort) => {
   const url = params.url.slice('offl://'.length);
-  let buf;
-  try { buf = await tileDB.get(url); } catch { buf = undefined; }
+  let entry;
+  try { entry = await tileDB.entry(url); } catch { entry = undefined; }
+  let buf = entry?.b;
+  // Oud stukje: nu tonen wat we hebben, en op de achtergrond een nieuwe versie ophalen.
+  if (buf && Date.now() - (entry.ts || 0) > TILE_MAX_AGE) refreshTile(url, !!entry.keep);
   if (!buf) {
     const r = await fetch(url, { signal: abort.signal });
     if (r.status === 204 || r.status === 404) return { data: params.type === 'json' ? {} : new ArrayBuffer(0) };
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     buf = await r.arrayBuffer();
-    if (tileCount < AUTO_CACHE_MAX) { tileCount++; tileDB.put(url, buf).catch(() => {}); }
+    autoStore(url, buf);
   }
   if (params.type === 'json') return { data: JSON.parse(new TextDecoder().decode(buf)) };
   return { data: buf };
@@ -1303,7 +1360,8 @@ function renderSummary(sec, meters) {
 function currentLimit() {
   const rt = state.route; if (!rt) return null;
   const s = rt.limits.find((l) => state.idx >= l.from && state.idx < l.to);
-  return s ? Math.round(s.kmh) : null;
+  if (!s) return null;
+  return Math.round(cfg.maxSpeed ? Math.min(s.kmh, cfg.maxSpeed) : s.kmh);
 }
 function track() {
   const rt = state.route, P = pt(state.pos), n = rt.coords.length;
@@ -1314,20 +1372,32 @@ function track() {
   scan(Math.max(0, state.idx - 3), Math.min(n - 1, state.idx + 400));
   if (best.d > 150) scan(0, n - 1);
 
+  // Van de route af? Niet bij stilstaan/stapvoets (erf, laden en lossen) en niet vlak bij een stop of de bestemming.
   const tol = 45 + Math.min(state.pos.acc || 0, 60);
-  if (best.d > tol) { if (++state.offCount >= 3) reroute('off'); } else state.offCount = 0;
+  const slow = (state.pos.speed ?? 0) < 3;
+  const target = state.navStops[0] || state.dest;
+  const nearTarget = target && dist(P, pt(target)) < 400;
+  if (best.d > tol && !nearTarget) {
+    state.offCount++;
+    if (state.offCount >= (slow ? 12 : 3) && (!slow || best.d > 120)) reroute('off');
+  } else state.offCount = 0;
+  // Stilstaan bijhouden (voor bereikte stops op een erf)
+  if ((state.pos.speed ?? 0) < 1) state.stillSince = state.stillSince || Date.now(); else state.stillSince = 0;
+  const parked = state.stillSince && Date.now() - state.stillSince > 20000;
 
   state.idx = best.i;
   const along = rt.cum[best.i] + (rt.cum[best.i + 1] - rt.cum[best.i]) * best.t;
   state.along = along;
   const remain = Math.max(0, rt.total - along);
 
-  if (!state.viaPending && state.navStops.length && dist(P, pt(state.navStops[0])) < 60) {
+  // Stop bereikt: binnen 150 m, of 20 s stilstaan binnen 400 m (silo of inrit ligt vaak verder van het adres).
+  const reached = (place) => { const d = dist(P, pt(place)); return d < 150 || (parked && d < 400); };
+  if (!state.viaPending && state.navStops.length && reached(state.navStops[0])) {
     const done = state.navStops.shift();
     speak(`Tussenstop bereikt: ${shortName(done.name)}.`);
     toast(`Tussenstop bereikt: ${shortName(done.name)}`, 5000);
   }
-  if (state.viaPending && state.from && dist(P, pt(state.from)) < 60) {
+  if (state.viaPending && state.from && reached(state.from)) {
     state.viaPending = false; speak('Je bent bij je vertrekpunt. We rijden nu naar de bestemming.');
   }
 
@@ -1343,7 +1413,7 @@ function track() {
   announce(step, dm);
   drawRoute();
 
-  if (si === rt.steps.length - 1 && dm < 30 && remain < 60) arrive();
+  if (!state.navStops.length && !state.viaPending && ((si === rt.steps.length - 1 && dm < 30 && remain < 60 && best.d < 60) || dist(P, pt(state.dest)) < 60 || (parked && dist(P, pt(state.dest)) < 400))) arrive();
 }
 function showStep(step, dm, next) {
   $('mIcon').innerHTML = kindIcon(step.kind);
@@ -1393,7 +1463,7 @@ function jamAhead(rt, along) {
   const key = `jam:${rt.coords[t.from][0].toFixed(3)},${rt.coords[t.from][1].toFixed(3)}`;
   if (start > 0 && start < 3000 && !state.announced.has(key)) {
     state.announced.add(key);
-    speak(`Let op: ${what.toLowerCase()} over ${spokenDist(start)}. Vertraging ongeveer ${Math.max(1, Math.round(t.delay / 60))} minuten.`);
+    speak(`Let op: ${what.toLowerCase()} over ${spokenDist(start)}. Vertraging ongeveer ${Math.max(1, Math.round(t.delay / 60))} minuten.`, false, 'info');
   }
 }
 function announce(step, dm) {
@@ -1417,7 +1487,10 @@ function navPoints() {
 async function reroute(reason) {
   if (state.rerouting || Date.now() - state.lastReroute < 15000) return;
   state.rerouting = true; state.lastReroute = Date.now();
-  if (reason === 'off') { toast('Je bent van de route af. Nieuwe route…'); speak('Route wordt herberekend'); }
+  if (reason === 'off') {
+    toast('Je bent van de route af. Nieuwe route…');
+    if (Date.now() - (state.lastOffSpeech || 0) > 60000) { state.lastOffSpeech = Date.now(); speak('Route wordt herberekend', false, 'info'); }
+  }
   try {
     const p = state.pos;
     setRoute(await fetchRoute(navPoints(), (p.speed ?? 0) > 3 ? p.heading : null));
@@ -1438,7 +1511,7 @@ async function liveCheck() {
     const remain = rt.total - state.along;
     const sameRoad = Math.abs(fresh.total - remain) < Math.max(300, remain * 0.02);
     if (saved > 180 && !sameRoad) {
-      speak(`Snellere route gevonden. Je bespaart ongeveer ${Math.round(saved / 60)} minuten.`);
+      speak(`Snellere route gevonden. Je bespaart ongeveer ${Math.round(saved / 60)} minuten.`, false, 'info');
       toast(`Snellere route gevonden: ${fmtMin(saved)} sneller door files op je oude route.`, 6000);
     } else if (!sameRoad) return; // je gekozen route blijft staan
     setRoute(fresh);
@@ -1455,6 +1528,8 @@ async function startNav() {
   if (!state.route) return;
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
+  state.announced = new Set(); // nieuwe rit: alle afslagen, files en flitsers opnieuw melden
+  state.offCount = 0; state.lastOffSpeech = 0; state.stillSince = 0;
   state.navStops = [...state.stops];
   if (cfg.autoOffline && navigator.onLine !== false) setTimeout(saveRouteOffline, 3000);
   document.body.classList.remove('sheet-min');
@@ -1834,11 +1909,12 @@ async function downloadTiles(keys, title) {
     while (next < urls.length && !dlAbort.signal.aborted) {
       const u = urls[next++];
       try {
-        if (!(await tileDB.get(u))) {
+        const ex = await tileDB.entry(u);
+        if (!ex || Date.now() - (ex.ts || 0) > TILE_MAX_AGE) {
           const r = await fetch(u, { signal: dlAbort.signal });
-          if (r.ok) { await tileDB.put(u, await r.arrayBuffer()); tileCount++; }
+          if (r.ok) { await tileDB.put(u, await r.arrayBuffer(), true); if (!ex) tileCount++; }
           else if (r.status !== 204 && r.status !== 404) fail++;
-        }
+        } else if (!ex.keep) await tileDB.put(u, ex.b, true); // al bekeken: nu vastzetten
       } catch { if (!dlAbort.signal.aborted) fail++; }
       done++; if (done % 10 === 0 || done === urls.length) show();
     }
@@ -1977,7 +2053,7 @@ function camAhead(along) {
   const warnAt = Math.min(800, Math.max(250, (state.pos.speed ?? 15) * 15));
   if (d > 0 && d <= warnAt && !state.announced.has(key)) {
     state.announced.add(key);
-    speak(`Flitser over ${spokenDist(d)}${next.max ? `. Maximaal ${next.max}` : ''}.`);
+    speak(`Flitser over ${spokenDist(d)}${next.max ? `. Maximaal ${next.max}` : ''}.`, false, 'info');
   }
 }
 map.on('moveend', () => { if (cfg.cams && !state.route) loadCams(); });

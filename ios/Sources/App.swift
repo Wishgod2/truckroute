@@ -133,7 +133,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         guard let body = message.body as? [String: Any], let type = body["type"] as? String else { return }
         switch type {
         case "startGps": startGps()
-        case "speak": if let text = body["text"] as? String { say(text) }
+        case "speak": if let text = body["text"] as? String { say(text, prio: (body["prio"] as? String) ?? "turn") }
         case "nav": setNavigating((body["on"] as? Bool) ?? false)
         case "log": NSLog("[TruckRoute web] %@", (body["text"] as? String) ?? "")
         default: break
@@ -180,15 +180,27 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     }
 
     // MARK: Spraak
-    private func say(_ text: String) {
+    /// Wachtrij: een afslag ("turn") onderbreekt meldingen ("info"), maar nooit een andere afslag.
+    private var queue: [String] = []
+    private func say(_ text: String, prio: String) {
+        if prio == "info" && queue.count >= 2 { return }
+        if prio == "turn" && !queue.isEmpty && queue.allSatisfy({ $0 == "info" }) {
+            queue.removeAll()
+            speech.stopSpeaking(at: .immediate)
+        }
         let u = AVSpeechUtterance(string: text)
         u.voice = AVSpeechSynthesisVoice(language: "nl-NL")
         try? AVAudioSession.sharedInstance().setActive(true)
-        speech.stopSpeaking(at: .immediate)
-        speech.speak(u)
+        queue.append(prio)
+        speech.speak(u) // AVSpeechSynthesizer zet zinnen zelf achter elkaar
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        if !queue.isEmpty { queue.removeFirst() }
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        if !queue.isEmpty { queue.removeFirst() }
         if !synthesizer.isSpeaking {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
