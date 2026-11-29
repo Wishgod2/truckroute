@@ -1806,7 +1806,7 @@ function clearCams() { CAM.markers.forEach((m) => m.remove()); CAM.markers = [];
 async function loadCams() {
   if (!cfg.cams) return;
   let area, key;
-  if (state.route) {
+  if (state.route && state.route.coords.length > 1) {
     const rt = state.route, step = Math.max(1500, rt.total / 150), pts = [];
     let next = 0;
     rt.coords.forEach((c, i) => { if (rt.cum[i] >= next) { pts.push(c); next += step; } });
@@ -1847,7 +1847,7 @@ function drawCams() {
 // Welke flitsers staan langs de route, en in onze rijrichting?
 function matchCamsToRoute() {
   const rt = state.route; CAM.onRoute = [];
-  if (!rt) return;
+  if (!rt || rt.coords.length < 2) return;
   for (const c of CAM.list) {
     const P = [c.lon, c.lat];
     let best = { d: Infinity, i: 0, t: 0 };
