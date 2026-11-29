@@ -145,6 +145,18 @@ body.navigating #fabs { bottom: calc(var(--sb) + 130px); }
 .btn.ghost { background: transparent; border: 2px solid var(--line); }
 .btn.small { flex: none; min-height: 40px; padding: 0 14px; font-size: 16px; background: var(--panel-2); border: 2px solid var(--line); }
 
+/* Alternatieve routes: drie gelijke kaartjes naast elkaar */
+.alts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; margin-bottom: 12px; }
+.alt { min-width: 0; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 9px; border-radius: 12px; border: 2px solid var(--line); background: var(--panel-2); }
+.alt.sel { border-color: var(--route); background: color-mix(in srgb, var(--route) 12%, var(--panel)); }
+.alt b { font: 700 21px/1 var(--display); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.alt em { font-style: normal; font: 600 13px/1.1 var(--display); color: var(--muted); white-space: nowrap; }
+.alt em.best { color: var(--good); }
+.alt-via { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; }
+.alt-meta { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.sheet-open.has-alts #fabs { bottom: calc(var(--sb) + 360px); }
+body.sheet-open.has-alts #toast { bottom: calc(var(--sb) + 365px); }
+
 /* Navigatie: compact onderpaneel */
 body.navigating #planBar { display: none; }
 body.navigating .sheet-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; padding: 12px 14px; }

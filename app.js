@@ -46,6 +46,7 @@ const state = {
   dest: null,           // {lon, lat, name}
   viaPending: false,    // eerst naar A rijden?
   route: null,
+  routes: [], sel: 0,
   navigating: false,
   follow: true,
   idx: 0, along: 0, offCount: 0, lastReroute: 0, rerouting: false,
@@ -189,7 +190,16 @@ const EMPTY = { type: 'FeatureCollection', features: [] };
 function addRouteLayers() {
   if (!map.getSource('route')) map.addSource('route', { type: 'geojson', data: EMPTY });
   if (!map.getSource('jams')) map.addSource('jams', { type: 'geojson', data: EMPTY });
+  if (!map.getSource('alts')) map.addSource('alts', { type: 'geojson', data: EMPTY });
   const w = (a, b) => ['interpolate', ['linear'], ['zoom'], 6, a, 17, b];
+  if (!map.getLayer('route-alts')) {
+    // Alternatieve routes: grijs, aantikken om te kiezen.
+    map.addLayer({ id: 'route-alts-casing', type: 'line', source: 'alts', layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#5b6573', 'line-width': w(6, 18) } });
+    map.addLayer({ id: 'route-alts', type: 'line', source: 'alts', layout: { 'line-join': 'round', 'line-cap': 'round' },
+      paint: { 'line-color': '#a9b4c2', 'line-width': w(4, 12) } });
+    map.addLayer({ id: 'route-alts-hit', type: 'line', source: 'alts', paint: { 'line-color': '#000', 'line-opacity': 0, 'line-width': 28 } });
+  }
   if (!map.getLayer('route-casing')) {
     map.addLayer({ id: 'route-casing', type: 'line', source: 'route', layout: { 'line-join': 'round', 'line-cap': 'round' },
       paint: { 'line-color': '#0a3a8a', 'line-width': w(6, 20) } });
@@ -199,7 +209,14 @@ function addRouteLayers() {
       paint: { 'line-color': ['case', ['>=', ['get', 'mag'], 3], '#e5412f', '#f08a00'], 'line-width': w(4, 14) } });
   }
   if (state.route) drawRoute();
+  drawAlts();
 }
+map.on('click', 'route-alts-hit', (e) => {
+  const i = e.features?.[0]?.properties?.i;
+  if (i != null && !state.navigating) selectRoute(Number(i));
+});
+map.on('mouseenter', 'route-alts-hit', () => { map.getCanvas().style.cursor = 'pointer'; });
+map.on('mouseleave', 'route-alts-hit', () => { map.getCanvas().style.cursor = ''; });
 function applyTrafficLayer() {
   if (!map.isStyleLoaded() && !map.getLayer('route-casing')) return;
   ['tt-flow', 'tt-inc'].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); });
@@ -423,16 +440,19 @@ async function pickPoint(lon, lat) {
 }
 
 /* ---------- Routes ophalen ---------- */
-async function fetchRoute(points, heading) {
+// Eén route (tijdens navigeren) of de beste route plus alternatieven (bij plannen).
+async function fetchRoute(points, heading) { return (await fetchRoutes(points, heading, false))[0]; }
+async function fetchRoutes(points, heading, alternatives = true) {
+  const alts = alternatives && points.length === 2 ? 2 : 0;
   if (hasLive()) {
-    try { return await ttRoute(points, heading); }
+    try { return await ttRoute(points, heading, alts); }
     catch (err) {
       if (err.auth) toast('Je TomTom-sleutel werkt niet (meer). Route zonder live verkeer.', 5000);
       else if (err.code !== 'NOROUTE') toast('Live verkeer is even niet bereikbaar. Route zonder verkeersinfo.', 4000);
       else throw err;
     }
   }
-  return vhRoute(points, heading);
+  return vhRoute(points, heading, alts);
 }
 
 // TomTom: vrachtwagenroute met live verkeer
@@ -461,12 +481,13 @@ function ttParams(sections) {
   if (cfg.ferry) q.append('avoid', 'ferries');
   return q;
 }
-async function ttRoute(points, heading) {
+async function ttRoute(points, heading, alts = 0) {
   const locs = points.map((p) => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(':');
   let r;
   for (const sections of [['traffic', 'lanes', 'speedLimit'], ['traffic']]) {
     const q = ttParams(sections);
     if (heading != null) q.set('vehicleHeading', Math.round(heading));
+    if (alts) q.set('maxAlternatives', alts);
     r = await fetch(`${API.tomtom}/routing/1/calculateRoute/${locs}/json?${q}`);
     if (r.status !== 400) break; // 400: probeer opnieuw met minder extra's
   }
@@ -477,7 +498,9 @@ async function ttRoute(points, heading) {
     if (r.status === 400 || r.status === 404) e.code = 'NOROUTE';
     throw e;
   }
-  const route = j.routes[0];
+  return j.routes.map(ttParse);
+}
+function ttParse(route) {
   const coords = [];
   for (const leg of route.legs) for (const p of leg.points) coords.push([p.longitude, p.latitude]);
   const last = coords.length - 1;
@@ -507,7 +530,7 @@ const VH_KIND = { 1: 'depart', 2: 'depart', 3: 'depart', 4: 'arrive', 5: 'arrive
   9: 'slight-right', 10: 'right', 11: 'sharp-right', 12: 'uturn', 13: 'uturn', 14: 'sharp-left', 15: 'left', 16: 'slight-left',
   17: 'straight', 18: 'exit-right', 19: 'exit-left', 20: 'exit-right', 21: 'exit-left', 22: 'straight', 23: 'slight-right', 24: 'slight-left',
   25: 'merge', 26: 'roundabout', 27: 'roundabout', 28: 'ferry', 29: 'ferry', 37: 'merge', 38: 'merge' };
-async function vhRoute(points, heading) {
+async function vhRoute(points, heading, alts = 0) {
   const locations = points.map((p) => ({ lat: p[1], lon: p[0] }));
   if (heading != null) { locations[0].heading = Math.round(heading); locations[0].heading_tolerance = 60; }
   const body = {
@@ -516,12 +539,16 @@ async function vhRoute(points, heading) {
       hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } },
     directions_options: { language: 'nl-NL', units: 'kilometers' },
   };
+  if (alts) body.alternates = alts;
   const r = await fetch(`${API.valhalla}?json=${encodeURIComponent(JSON.stringify(body))}`);
   let j; try { j = await r.json(); } catch { j = {}; }
   if (!r.ok || !j.trip) { const e = new Error(j.error || `HTTP ${r.status}`); e.code = j.error_code; throw e; }
+  return [j.trip, ...(j.alternates || []).map((a) => a.trip).filter(Boolean)].map(vhParse);
+}
+function vhParse(trip) {
   const coords = [], steps = [];
   let t = 0;
-  for (const leg of j.trip.legs) {
+  for (const leg of trip.legs) {
     const offset = coords.length ? coords.length - 1 : 0;
     const pts = decodePolyline(leg.shape);
     coords.push(...(coords.length ? pts.slice(1) : pts));
@@ -536,8 +563,8 @@ async function vhRoute(points, heading) {
       t += m.time || 0;
     }
   }
-  return finishRoute({ coords, steps, time: j.trip.summary.time, delay: 0, traffic: [], lanes: [], limits: [],
-    live: false, hasToll: j.trip.summary.has_toll, hasFerry: j.trip.summary.has_ferry });
+  return finishRoute({ coords, steps, time: trip.summary.time, delay: 0, traffic: [], lanes: [], limits: [],
+    live: false, hasToll: trip.summary.has_toll, hasFerry: trip.summary.has_ferry });
 }
 function finishRoute(rt) {
   const cum = [0];
@@ -577,17 +604,80 @@ async function planRoute() {
   $('routeNote').textContent = hasLive() ? 'Route berekenen met live verkeer…' : 'Route berekenen voor jouw vrachtwagen…';
   showSheet('plan');
   try {
-    const rt = await fetchRoute(planPoints());
-    setRoute(rt);
-    const b = new maplibregl.LngLatBounds(rt.coords[0], rt.coords[0]);
-    rt.coords.forEach((c) => b.extend(c));
+    const routes = await fetchRoutes(planPoints());
+    state.routes = routes;
+    labelRoutes(routes);
+    selectRoute(0);
+    const b = new maplibregl.LngLatBounds(routes[0].coords[0], routes[0].coords[0]);
+    routes.forEach((rt) => rt.coords.forEach((c) => b.extend(c)));
     setFollow(false);
     map.fitBounds(b, { padding: { top: 190, bottom: 280, left: 40, right: 80 }, maxZoom: 15, bearing: 0, pitch: 0, duration: 800 });
   } catch (err) {
-    state.route = null; drawRoute(); clearStats();
+    state.route = null; state.routes = []; drawRoute(); drawAlts(); renderAlts(); clearStats();
     $('routeNote').textContent = routeError(err);
   }
 }
+/* ---------- Alternatieve routes ---------- */
+// Naam per route: de wegen waar je het langst op rijdt, bij voorkeur wegen die de andere routes niet gebruiken.
+function mainRoads(rt) {
+  const len = new Map();
+  rt.steps.forEach((s, i) => {
+    const d = (rt.steps[i + 1]?.d ?? rt.total) - s.d;
+    const name = s.roads.find((r) => !r.startsWith('Afrit')) || s.street;
+    if (name) len.set(name, (len.get(name) || 0) + d);
+  });
+  return [...len.entries()].sort((a, b) => b[1] - a[1]).map(([n]) => n.replace(/^([ANE])\s+/, '$1')).slice(0, 6);
+}
+function labelRoutes(routes) {
+  const tops = routes.map(mainRoads);
+  routes.forEach((rt, i) => {
+    const own = tops[i].filter((n) => !tops.every((t, j) => j === i || t.includes(n)));
+    const pick = (own.length ? own : tops[i]).slice(0, 2);
+    rt.via = pick.length ? `via ${pick.join(', ')}` : '';
+  });
+}
+function selectRoute(i) {
+  const rt = state.routes?.[i]; if (!rt) return;
+  state.sel = i;
+  setRoute(rt);
+  drawAlts(); renderAlts();
+}
+function drawAlts() {
+  const show = !state.navigating && (state.routes?.length || 0) > 1;
+  map.getSource('alts')?.setData(!show ? EMPTY : { type: 'FeatureCollection', features: state.routes
+    .map((rt, i) => ({ type: 'Feature', properties: { i }, geometry: { type: 'LineString', coordinates: rt.coords } }))
+    .filter((f) => f.properties.i !== state.sel) });
+}
+function renderAlts() {
+  const row = $('altRow');
+  const routes = state.routes || [];
+  row.hidden = state.navigating || routes.length < 2;
+  document.body.classList.toggle('has-alts', !row.hidden);
+  if (row.hidden) return;
+  row.replaceChildren();
+  const fastest = Math.min(...routes.map((r) => r.time));
+  routes.forEach((rt, i) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = `alt${i === state.sel ? ' sel' : ''}`;
+    b.setAttribute('aria-pressed', i === state.sel);
+    const t = document.createElement('b'); t.textContent = fmtDur(rt.time);
+    const tag = document.createElement('em');
+    const extra = rt.time - fastest;
+    tag.textContent = extra < 60 ? 'Snelst' : `+${fmtMin(extra)}`;
+    tag.className = extra < 60 ? 'best' : '';
+    const meta = document.createElement('span'); meta.className = 'alt-meta';
+    const bits = [fmtDist(rt.total)];
+    if (rt.hasToll) bits.push('tol');
+    if (rt.live && rt.delay >= 120) bits.push(`+${fmtMin(rt.delay)} file`);
+    meta.textContent = bits.join(' · ');
+    const via = document.createElement('span'); via.className = 'alt-via'; via.textContent = rt.via || `Route ${i + 1}`;
+    b.append(t, tag, via, meta);
+    b.addEventListener('click', () => selectRoute(i));
+    row.append(b);
+  });
+}
+
 function routeError(err) {
   if (err.code === 442 || err.code === 443 || err.code === 'NOROUTE') return 'Geen route gevonden die past bij de maten en het gewicht van je vrachtwagen.';
   if (err.code === 171 || err.code === 170) return 'De bestemming ligt te ver van een berijdbare weg.';
@@ -762,10 +852,12 @@ async function liveCheck() {
     const fresh = await fetchRoute(navPoints(), (p.speed ?? 0) > 3 ? p.heading : null);
     if (!state.navigating || !fresh.live) return;
     const saved = currentLeft - fresh.time;
-    if (saved > 180) {
+    const remain = rt.total - state.along;
+    const sameRoad = Math.abs(fresh.total - remain) < Math.max(300, remain * 0.02);
+    if (saved > 180 && !sameRoad) {
       speak(`Snellere route gevonden. Je bespaart ongeveer ${Math.round(saved / 60)} minuten.`);
       toast(`Snellere route gevonden: ${fmtMin(saved)} sneller door files op je oude route.`, 6000);
-    }
+    } else if (!sameRoad) return; // je gekozen route blijft staan
     setRoute(fresh);
     if (state.demoTimer) state.demoAlong = 0;
     track();
@@ -791,7 +883,8 @@ async function startNav() {
   try { state.wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* niet ondersteund */ }
   // Vertrekpunt A is niet je huidige plek? Dan eerst via A rijden.
   if (state.from && dist(pt(state.pos), pt(state.from)) > 300) state.viaPending = true;
-  if (state.from) {
+  drawAlts(); renderAlts();
+  if (state.viaPending) {
     state.lastReroute = 0;
     try { setRoute(await fetchRoute(navPoints(), null)); } catch (err) { toast(routeError(err)); }
   }
@@ -810,11 +903,11 @@ function stopNav(clear = false) {
   state.wakeLock?.release?.().catch(() => {}); state.wakeLock = null;
   map.easeTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 }, duration: 500 });
   if (clear) clearAll();
-  else { showSheet(state.route ? 'plan' : 'none'); if (state.route) { state.idx = 0; drawRoute(); renderSummary(state.route.time, state.route.total); } }
+  else { showSheet(state.route ? 'plan' : 'none'); drawAlts(); renderAlts(); if (state.route) { state.idx = 0; drawRoute(); renderSummary(state.route.time, state.route.total); } }
 }
 function clearAll() {
-  state.dest = null; state.route = null; state.pendingRoute = false;
-  destMarker.remove(); drawRoute(); showSheet('none');
+  state.dest = null; state.route = null; state.routes = []; state.pendingRoute = false;
+  destMarker.remove(); drawRoute(); drawAlts(); renderAlts(); showSheet('none');
   $('toInput').value = '';
   if (state.poiOn) clearPois();
 }

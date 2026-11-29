@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -96,6 +96,7 @@
 <!-- Onderpaneel -->
 <section id="sheet" class="bottom" hidden>
   <div class="sheet-card">
+    <div id="altRow" class="alts" role="group" aria-label="Kies een route" hidden></div>
     <div class="stats">
       <div><b id="sEta">–</b><small>aankomst</small></div>
       <div><b id="sTime">–</b><small>reistijd</small></div>
@@ -168,6 +169,6 @@
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="vendor/maplibre-gl.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>
