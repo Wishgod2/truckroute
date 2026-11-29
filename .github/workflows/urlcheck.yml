@@ -13,7 +13,7 @@ jobs:
       - name: Adressen testen
         run: |
           mkdir -p out
-          check() { echo "== $1" >> out/result.txt; curl -s -m 40 -o /tmp/body -D /tmp/h -H 'Origin: https://wishgod2.github.io' -w 'status=%{http_code} type=%{content_type} size=%{size_download} tijd=%{time_total}\n' "${@:2}" >> out/result.txt; grep -i 'access-control-allow-origin' /tmp/h >> out/result.txt || echo 'geen CORS-header' >> out/result.txt; head -c 700 /tmp/body >> out/result.txt; echo >> out/result.txt; }
+          check() { echo "== $1" >> out/result.txt; curl -s -m 40 -o /tmp/body -D /tmp/h -H 'Origin: https://wishgod2.github.io' -w 'status=%{http_code} type=%{content_type} size=%{size_download} tijd=%{time_total}\n' "${@:2}" >> out/result.txt || echo 'curl mislukt' >> out/result.txt; grep -i 'access-control-allow-origin' /tmp/h >> out/result.txt || echo 'geen CORS-header' >> out/result.txt; head -c 700 /tmp/body >> out/result.txt 2>/dev/null || true; echo >> out/result.txt; }
           check pdok-free "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?q=3731AA%2012&rows=3"
           check pdok-free-boer "https://api.pdok.nl/bzk/locatieserver/search/v3_1/free?q=Garderenseweg%20Uddel&rows=3&fq=type:(adres%20OR%20weg%20OR%20woonplaats%20OR%20postcode)"
           check pdok-suggest "https://api.pdok.nl/bzk/locatieserver/search/v3_1/suggest?q=Uddel&rows=3"
