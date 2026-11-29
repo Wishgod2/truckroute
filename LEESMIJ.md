@@ -38,6 +38,13 @@ op basis van snelwegkilometers per land.
   of tankstation op de kaart kun je ook **Als tussenstop** kiezen.
 - Sleep het streepje boven het onderpaneel naar beneden om het in te klappen, of tik erop.
 
+## Favorieten, snelste volgorde en offline kaarten
+- Tik op het sterretje naast de bestemming om een klant of adres als favoriet te bewaren.
+  Tik op een leeg zoekveld om je favorieten en recente bestemmingen te zien.
+- Met 2 of meer tussenstops verschijnt **Snelste volgorde**: de app zet de stops in de snelste volgorde.
+- Instellingen › **Offline kaarten**: sla de kaart van je route of van een gebied op. Zonder internet
+  zie je die kaart nog steeds. Een nieuwe route berekenen kan alleen met internet.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

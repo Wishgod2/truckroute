@@ -1,5 +1,5 @@
 // Bewaart de app zelf offline; kaarten, routes en zoekresultaten komen altijd live van internet.
-const CACHE = 'truckroute-v3';
+const CACHE = 'truckroute-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'countries.js', 'manifest.webmanifest',
   'vendor/maplibre-gl.js', 'vendor/maplibre-gl.css', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 

@@ -40,7 +40,7 @@ const TOLL_DEFAULTS = { NL: 0.19, BE: 0.20, DE: 0.35, FR: 0.25, LU: 0, AT: 0.45,
 const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de rest op snelwegen
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
-  theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard' };
+  theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -189,18 +189,97 @@ function laneSvg(dir) {
 /* ---------- Kaart ---------- */
 const darkQuery = matchMedia('(prefers-color-scheme: dark)');
 const isDark = () => (cfg.theme === 'dark' ? true : cfg.theme === 'light' ? false : darkQuery.matches);
+/* ---------- Offline kaarten: kaartstukjes bewaren op het toestel ---------- */
+const tileDB = (() => {
+  let dbp;
+  const open = () => dbp || (dbp = new Promise((res, rej) => {
+    const r = indexedDB.open('truckroute-tiles', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('t');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  }));
+  const run = async (mode, fn) => {
+    const db = await open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('t', mode);
+      const req = fn(t.objectStore('t'));
+      t.oncomplete = () => res(req && 'result' in req ? req.result : undefined);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
+    });
+  };
+  return {
+    get: (k) => run('readonly', (st) => st.get(k)),
+    put: (k, v) => run('readwrite', (st) => st.put(v, k)),
+    count: () => run('readonly', (st) => st.count()),
+    clear: () => run('readwrite', (st) => st.clear()),
+  };
+})();
+const AUTO_CACHE_MAX = 40000; // bekeken kaartstukjes die we hooguit automatisch bewaren
+let tileCount = 0;
+tileDB.count().then((n) => { tileCount = n; }).catch(() => {});
+// Alle kaartverzoeken lopen via 'offl://': eerst kijken of het stukje al op het toestel staat.
+maplibregl.addProtocol('offl', async (params, abort) => {
+  const url = params.url.slice('offl://'.length);
+  let buf;
+  try { buf = await tileDB.get(url); } catch { buf = undefined; }
+  if (!buf) {
+    const r = await fetch(url, { signal: abort.signal });
+    if (r.status === 204 || r.status === 404) return { data: params.type === 'json' ? {} : new ArrayBuffer(0) };
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    buf = await r.arrayBuffer();
+    if (tileCount < AUTO_CACHE_MAX) { tileCount++; tileDB.put(url, buf).catch(() => {}); }
+  }
+  if (params.type === 'json') return { data: JSON.parse(new TextDecoder().decode(buf)) };
+  return { data: buf };
+});
+async function cachedJSON(url) {
+  try {
+    const r = await fetch(url, { cache: 'no-cache' });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    tileDB.put(`json:${url}`, j).catch(() => {});
+    return j;
+  } catch (err) {
+    const j = await tileDB.get(`json:${url}`).catch(() => null);
+    if (j) return j;
+    throw err;
+  }
+}
+// Kaartstijl ophalen (of uit opslag) en alle bronnen via 'offl://' laten lopen.
+async function offlineStyle(url) {
+  const st = JSON.parse(JSON.stringify(await cachedJSON(url)));
+  for (const src of Object.values(st.sources || {})) {
+    if (src.type === 'vector' && src.url && !src.tiles) {
+      const tj = await cachedJSON(src.url);
+      src.tiles = tj.tiles; src.minzoom = tj.minzoom ?? 0; src.maxzoom = tj.maxzoom ?? 14;
+      if (!src.attribution && tj.attribution) src.attribution = tj.attribution;
+      if (tj.bounds) src.bounds = tj.bounds;
+      delete src.url;
+    }
+    if (src.type === 'vector' && src.tiles?.length && !state.tileTemplate) { state.tileTemplate = src.tiles[0]; state.tileMaxZoom = src.maxzoom ?? 14; }
+    if (src.tiles) src.tiles = src.tiles.map((t) => (t.startsWith('offl://') ? t : `offl://${t}`));
+  }
+  if (st.glyphs) st.glyphs = `offl://${st.glyphs}`;
+  if (typeof st.sprite === 'string') st.sprite = `offl://${st.sprite}`;
+  else if (Array.isArray(st.sprite)) st.sprite = st.sprite.map((x) => ({ ...x, url: `offl://${x.url}` }));
+  return st;
+}
+
 const map = new maplibregl.Map({
-  container: 'map', style: API.styleDay, center: [5.29, 52.13], zoom: 7,
+  container: 'map', center: [5.29, 52.13], zoom: 7,
+  style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ece7' } }] },
   attributionControl: { compact: true }, maxPitch: 70,
 });
-let mapStyle = API.styleDay, nightOk = null;
+let mapStyle = null;
 async function applyMapStyle() {
-  let want = isDark() ? API.styleNight : API.styleDay;
-  if (want === API.styleNight && nightOk === null) {
-    try { nightOk = (await fetch(API.styleNight)).ok; } catch { nightOk = false; }
+  const want = isDark() ? API.styleNight : API.styleDay;
+  if (want === mapStyle) return;
+  for (const url of want === API.styleDay ? [want] : [want, API.styleDay]) {
+    try { const st = await offlineStyle(url); mapStyle = want; map.setStyle(st, { diff: false }); return; }
+    catch { /* volgende proberen */ }
   }
-  if (want === API.styleNight && !nightOk) want = API.styleDay;
-  if (want !== mapStyle) { mapStyle = want; map.setStyle(want); }
+  toast('De kaart kan niet worden geladen. Controleer je internet, of sla eerst kaarten op voor offline gebruik.', 6000);
 }
 map.on('style.load', () => { add3dBuildings(); addRouteLayers(); applyTrafficLayer(); });
 
@@ -360,13 +439,13 @@ $('gpsChip').addEventListener('click', () => {
 /* ---------- Zoeken (A en B) ---------- */
 let searchTimer, searchAbort;
 function bindSearch(inp, field) {
-  inp.addEventListener('focus', () => { state.activeField = field; });
+  inp.addEventListener('focus', () => { state.activeField = field; if (inp.value.trim().length < 3) showQuickList(); });
   inp.addEventListener('input', () => {
     state.activeField = field;
     clearTimeout(searchTimer);
     const q = inp.value.trim();
     if (field === 'from' && !q) { setFrom(null); }
-    if (q.length < 3) { $('results').hidden = true; return; }
+    if (q.length < 3) { showQuickList(); return; }
     searchTimer = setTimeout(() => search(q), 350);
   });
   inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); const q = inp.value.trim(); if (q) search(q); } });
@@ -403,20 +482,102 @@ function renderResults(features) {
     const b = document.createElement('b'); b.textContent = title;
     const s = document.createElement('small'); s.textContent = sub;
     li.append(b, s);
-    const choose = () => {
-      ul.hidden = true;
-      const place = { lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: sub ? `${title}, ${sub}` : title };
-      document.activeElement?.blur?.();
-      if (state.activeField === 'from') { $('fromInput').value = title; setFrom(place); }
-      else if (state.activeField.startsWith('stop')) { setStop(Number(state.activeField.slice(4)), place); }
-      else { $('toInput').value = title; setDest(place); }
-    };
+    const choose = () => choosePlace({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: sub ? `${title}, ${sub}` : title }, title);
     li.addEventListener('click', choose);
     li.addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(); });
     ul.append(li);
   }
   ul.hidden = false;
 }
+function choosePlace(place, title = shortName(place.name)) {
+  $('results').hidden = true;
+  document.activeElement?.blur?.();
+  if (state.activeField === 'from') { $('fromInput').value = title; setFrom(place); }
+  else if (state.activeField.startsWith('stop')) { setStop(Number(state.activeField.slice(4)), place); }
+  else { $('toInput').value = title; setDest(place); }
+}
+
+/* ---------- Favorieten en recente bestemmingen ---------- */
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* geen opslag */ } },
+};
+let favs = store.get('truckroute.favs', []);
+let recents = store.get('truckroute.recent', []);
+const samePlace = (a, b) => a && b && dist(pt(a), pt(b)) < 60;
+const findFav = (p) => favs.find((f) => samePlace(f, p));
+function addRecent(p) {
+  if (!p || p.name === 'Mijn locatie') return;
+  recents = [{ lon: p.lon, lat: p.lat, name: p.name }, ...recents.filter((r) => !samePlace(r, p))].slice(0, 8);
+  store.set('truckroute.recent', recents);
+}
+const STAR_SVG = '<svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="currentColor"/></svg>';
+const CLOCK_SVG = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 7.5V12l3 2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+function quickItem(place, kind, onDelete) {
+  const li = document.createElement('li'); li.className = 'quick'; li.tabIndex = 0;
+  const ic = document.createElement('span'); ic.className = `qi${kind === 'fav' ? ' star' : ''}`; ic.innerHTML = kind === 'fav' ? STAR_SVG : CLOCK_SVG;
+  const t = document.createElement('span'); t.className = 'qt';
+  const b = document.createElement('b'); b.textContent = kind === 'fav' ? place.label : shortName(place.name);
+  const sm = document.createElement('small'); sm.textContent = place.name;
+  t.append(b, sm);
+  li.append(ic, t);
+  if (onDelete) {
+    const del = document.createElement('button'); del.type = 'button'; del.className = 'mini del';
+    del.setAttribute('aria-label', `${b.textContent} verwijderen`);
+    del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    del.addEventListener('click', (e) => { e.stopPropagation(); onDelete(); });
+    li.append(del);
+  }
+  const go = () => choosePlace({ lon: place.lon, lat: place.lat, name: place.name }, kind === 'fav' ? place.label : shortName(place.name));
+  li.addEventListener('click', go);
+  li.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  return li;
+}
+function showQuickList() {
+  const ul = $('results');
+  ul.replaceChildren();
+  const rec = recents.filter((r) => !findFav(r)).slice(0, 5);
+  if (!favs.length && !rec.length) { ul.hidden = true; return; }
+  const head = (txt) => { const li = document.createElement('li'); li.className = 'head'; li.textContent = txt; ul.append(li); };
+  if (favs.length) {
+    head('Favorieten');
+    favs.forEach((f) => ul.append(quickItem(f, 'fav', () => { favs = favs.filter((x) => x !== f); store.set('truckroute.favs', favs); renderFavBtn(); showQuickList(); })));
+  }
+  if (rec.length) {
+    head('Recent');
+    rec.forEach((r) => ul.append(quickItem(r, 'recent', () => { recents = recents.filter((x) => x !== r); store.set('truckroute.recent', recents); showQuickList(); })));
+  }
+  ul.hidden = false;
+}
+map.on('click', () => { $('results').hidden = true; document.activeElement?.blur?.(); });
+function renderFavBtn() {
+  const on = !!(state.dest && findFav(state.dest));
+  $('favBtn').setAttribute('aria-pressed', String(on));
+  $('favBtn').setAttribute('aria-label', on ? 'Verwijderen uit favorieten' : 'Bewaar als favoriet');
+}
+let favTarget = null;
+function openFavDialog(place) {
+  favTarget = place;
+  $('favName').value = shortName(place.name);
+  $('favAddr').textContent = place.name;
+  $('favDlg').showModal();
+  setTimeout(() => $('favName').select(), 50);
+}
+$('favDlg').addEventListener('close', () => {
+  if ($('favDlg').returnValue !== 'ok' || !favTarget) return;
+  const label = $('favName').value.trim() || shortName(favTarget.name);
+  favs = [{ label, name: favTarget.name, lon: favTarget.lon, lat: favTarget.lat }, ...favs.filter((f) => !samePlace(f, favTarget))];
+  store.set('truckroute.favs', favs);
+  renderFavBtn();
+  toast(`Bewaard als favoriet: ${label}`);
+});
+$('favBtn').addEventListener('click', () => {
+  if (!state.dest) return;
+  const f = findFav(state.dest);
+  if (f) { favs = favs.filter((x) => x !== f); store.set('truckroute.favs', favs); renderFavBtn(); toast(`Verwijderd uit favorieten: ${f.label}`); }
+  else openFavDialog(state.dest);
+});
+
 function setFrom(place) {
   state.from = place;
   $('fromMeBtn').hidden = !place;
@@ -449,6 +610,7 @@ function renderStops() {
     box.append(row);
   });
   $('addStopBtn').hidden = !state.dest || state.addingStop || state.stops.length >= MAX_STOPS || state.navigating;
+  $('optBtn').hidden = state.stops.length < 2 || state.navigating;
   stopMarkers.forEach((m) => m.remove());
   stopMarkers = state.stops.map((st, i) => {
     const el = document.createElement('div'); el.className = 'stopmark'; el.textContent = i + 1;
@@ -473,6 +635,51 @@ function addStopPlace(place) {
   toast(`Tussenstop ${state.stops.length} toegevoegd: ${shortName(place.name)}`);
   return true;
 }
+/* ---------- Snelste volgorde van de tussenstops ---------- */
+// Reistijden tussen alle punten via de routeservice; zonder internet een schatting in rechte lijn.
+async function travelMatrix(points) {
+  const locs = points.map((p) => ({ lat: p[1], lon: p[0] }));
+  const body = { sources: locs, targets: locs, costing: 'truck',
+    costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: cfg.wt, axle_load: cfg.ax,
+      hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } } };
+  const r = await fetch(`${API.valhalla.replace(/\/route$/, '')}/sources_to_targets?json=${encodeURIComponent(JSON.stringify(body))}`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  const n = points.length, M = Array.from({ length: n }, () => new Array(n).fill(Infinity));
+  const cells = (j.sources_to_targets || []).flat();
+  cells.forEach((c, k) => {
+    const i = c.from_index ?? Math.floor(k / n), t = c.to_index ?? k % n;
+    if (c.time != null && i < n && t < n) M[i][t] = c.time;
+  });
+  if (!cells.length) throw new Error('leeg');
+  return M;
+}
+function permutations(arr) {
+  if (arr.length <= 1) return [arr];
+  return arr.flatMap((x, i) => permutations([...arr.slice(0, i), ...arr.slice(i + 1)]).map((p) => [x, ...p]));
+}
+async function optimizeStops() {
+  if (state.stops.length < 2 || (!state.from && !state.pos)) return;
+  $('optBtn').disabled = true;
+  const pts = planPoints(); // A, stops..., B
+  const last = pts.length - 1;
+  let M, estimate = false;
+  try { M = await travelMatrix(pts); }
+  catch { M = pts.map((a) => pts.map((b) => dist(a, b) / 15)); estimate = true; } // ~54 km/u gemiddeld
+  const cost = (order) => { let c = 0, prev = 0; for (const i of order) { c += M[prev][i]; prev = i; } return c + M[prev][last]; };
+  const current = state.stops.map((_, i) => i + 1);
+  let best = current, bestCost = cost(current);
+  for (const p of permutations(current)) { const c = cost(p); if (c < bestCost - 1) { best = p; bestCost = c; } }
+  $('optBtn').disabled = false;
+  const saved = cost(current) - bestCost;
+  if (best === current || saved < 60) { toast('De huidige volgorde is al de snelste.'); return; }
+  state.stops = best.map((i) => state.stops[i - 1]);
+  renderStops();
+  toast(`Volgorde aangepast: ongeveer ${fmtMin(saved)} sneller${estimate ? ' (schatting zonder internet)' : ''}.`, 5000);
+  planRoute();
+}
+$('optBtn').addEventListener('click', optimizeStops);
+
 $('addStopBtn').addEventListener('click', () => {
   state.addingStop = true; renderStops();
   const inp = $(`stopInput${state.stops.length}`); inp?.focus();
@@ -736,6 +943,7 @@ function timeLeft(rt, along) {
 /* ---------- Plannen ---------- */
 function setDest(d) {
   state.dest = d;
+  addRecent(d); renderFavBtn();
   $('addStopBtn').hidden = state.stops.length >= MAX_STOPS || state.navigating;
   destMarker.setLngLat(pt(d)).addTo(map);
   $('destName').textContent = d.name;
@@ -1043,6 +1251,7 @@ async function startNav() {
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
   state.navStops = [...state.stops];
+  if (cfg.autoOffline && navigator.onLine !== false) setTimeout(saveRouteOffline, 3000);
   document.body.classList.remove('sheet-min');
   native({ type: 'nav', on: true });
   setTimeout(syncSheetHeight, 50);
@@ -1190,6 +1399,8 @@ function addPoi(tags, lon, lat) {
     } else setDest(place);
   });
   box.append(go);
+  const favb = document.createElement('button'); favb.type = 'button'; favb.className = 'ghost'; favb.textContent = 'Bewaar als favoriet';
+  favb.addEventListener('click', () => { popup.remove(); openFavDialog({ lon, lat, name: tags.name || kind.label }); });
   if (state.dest) {
     const add = document.createElement('button'); add.type = 'button'; add.className = 'ghost'; add.textContent = 'Als tussenstop';
     add.addEventListener('click', () => {
@@ -1203,6 +1414,7 @@ function addPoi(tags, lon, lat) {
     });
     box.append(add);
   }
+  box.append(favb);
   const popup = new maplibregl.Popup({ offset: 18, maxWidth: '280px' }).setDOMContent(box);
   state.poiMarkers.push(new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).setPopup(popup).addTo(map));
 }
@@ -1286,6 +1498,7 @@ function buildTollInputs() {
 }
 function fillForm(v) {
   buildTollInputs(); buildAccentSeg();
+  $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
   for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
   $('fuelUse').value = v.fuelUse; $('fuelPrice').value = v.fuelPrice;
   for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = v.tollRates?.[c] ?? TOLL_DEFAULTS[c];
@@ -1317,6 +1530,7 @@ $('testKey').addEventListener('click', async () => {
 $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') { applyLook(cfg); return; } // niet opgeslagen: weergave terugzetten
   Object.assign(cfg, lookFromForm());
+  cfg.autoOffline = $('autoOffline').checked;
   FIELDS.forEach((k) => { const v = parseFloat(String($(k).value).replace(',', '.')); if (!Number.isNaN(v) && v > 0) cfg[k] = v; });
   cfg.hz = $('hz').checked; cfg.toll = $('toll').checked; cfg.ferry = $('ferry').checked;
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
@@ -1336,6 +1550,100 @@ $('resetTolls').addEventListener('click', () => {
 $('costLine').addEventListener('click', () => {
   openSettings(); const sec = $('costSection'); sec.scrollIntoView({ block: 'start' });
 });
+
+/* ---------- Offline kaarten opslaan ---------- */
+const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
+const lat2y = (lat, z) => { const r = rad(lat); return Math.floor((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * 2 ** z); };
+function routeTiles(rt, zmin = 5) {
+  const zmax = state.tileMaxZoom || 14, set = new Set();
+  for (let z = zmin; z <= zmax; z++) {
+    const buf = z >= 12 ? 1 : 0;
+    const step = 40075016 * Math.cos(rad(rt.coords[0][1])) / 2 ** z / 3;
+    let i = 0;
+    for (let d = 0; d <= rt.total; d += step) {
+      while (i < rt.cum.length - 2 && rt.cum[i + 1] < d) i++;
+      const seg = rt.cum[i + 1] - rt.cum[i], t = seg ? Math.min(1, (d - rt.cum[i]) / seg) : 0;
+      const a = rt.coords[i], b = rt.coords[i + 1] || a;
+      const x = lon2x(a[0] + (b[0] - a[0]) * t, z), y = lat2y(a[1] + (b[1] - a[1]) * t, z);
+      for (let dx = -buf; dx <= buf; dx++) for (let dy = -buf; dy <= buf; dy++) set.add(`${z}/${x + dx}/${y + dy}`);
+    }
+  }
+  return [...set];
+}
+function areaTiles(bounds, zmin = 5) {
+  const zmax = state.tileMaxZoom || 14, keys = [];
+  for (let z = zmin; z <= zmax; z++) {
+    const x0 = lon2x(bounds.getWest(), z), x1 = lon2x(bounds.getEast(), z);
+    const y0 = lat2y(bounds.getNorth(), z), y1 = lat2y(bounds.getSouth(), z);
+    for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) keys.push(`${z}/${x}/${y}`);
+  }
+  return keys;
+}
+let dlAbort = null;
+async function downloadTiles(keys, title) {
+  if (!state.tileTemplate) { toast('De kaart is nog niet geladen. Probeer het zo opnieuw.'); return; }
+  if (dlAbort) { toast('Er wordt al een kaart opgeslagen.'); return; }
+  dlAbort = new AbortController();
+  const urls = keys.map((k) => { const [z, x, y] = k.split('/'); return state.tileTemplate.replace('{z}', z).replace('{x}', x).replace('{y}', y); });
+  $('dlTitle').textContent = title; $('dlBar').hidden = false;
+  let done = 0, fail = 0, next = 0;
+  const show = () => {
+    $('dlCount').textContent = `${done.toLocaleString('nl-NL')} / ${urls.length.toLocaleString('nl-NL')}`;
+    $('dlFill').style.width = `${Math.round(done / urls.length * 100)}%`;
+    $('offlineStatus').textContent = `${title} ${Math.round(done / urls.length * 100)}%`;
+  };
+  const worker = async () => {
+    while (next < urls.length && !dlAbort.signal.aborted) {
+      const u = urls[next++];
+      try {
+        if (!(await tileDB.get(u))) {
+          const r = await fetch(u, { signal: dlAbort.signal });
+          if (r.ok) { await tileDB.put(u, await r.arrayBuffer()); tileCount++; }
+          else if (r.status !== 204 && r.status !== 404) fail++;
+        }
+      } catch { if (!dlAbort.signal.aborted) fail++; }
+      done++; if (done % 10 === 0 || done === urls.length) show();
+    }
+  };
+  show();
+  await Promise.all(Array.from({ length: 6 }, worker));
+  const stopped = dlAbort.signal.aborted;
+  dlAbort = null; $('dlBar').hidden = true;
+  toast(stopped ? 'Opslaan gestopt. Wat al binnen was, blijft bewaard.'
+    : fail ? `Kaart opgeslagen, maar ${fail} stukjes lukten niet (geen internet?).` : 'Kaart opgeslagen voor offline gebruik.', 5000);
+  updateOfflineStatus();
+}
+$('dlStop').addEventListener('click', () => dlAbort?.abort());
+async function updateOfflineStatus() {
+  try {
+    const n = await tileDB.count(); tileCount = n;
+    let mb = '';
+    const est = await navigator.storage?.estimate?.();
+    if (est?.usage) mb = ` · ongeveer ${Math.round(est.usage / 1048576)} MB`;
+    $('offlineStatus').textContent = n ? `Opgeslagen: ${n.toLocaleString('nl-NL')} kaartstukjes${mb}` : 'Nog geen kaarten opgeslagen.';
+  } catch { $('offlineStatus').textContent = 'Opslag op dit toestel is niet beschikbaar.'; }
+}
+function saveRouteOffline() {
+  const rt = state.route;
+  if (!rt) { toast('Plan eerst een route.'); return; }
+  const keys = routeTiles(rt);
+  downloadTiles(keys, `Route opslaan (${keys.length.toLocaleString('nl-NL')} stukjes)`);
+}
+$('dlRoute').addEventListener('click', saveRouteOffline);
+$('dlArea').addEventListener('click', () => {
+  const keys = areaTiles(map.getBounds());
+  if (keys.length > 8000) { $('offlineStatus').textContent = `Dit gebied is te groot (${keys.length.toLocaleString('nl-NL')} stukjes). Zoom verder in, of sla je route op.`; return; }
+  downloadTiles(keys, `Gebied opslaan (${keys.length.toLocaleString('nl-NL')} stukjes)`);
+});
+let clearArmed = false;
+$('clearTiles').addEventListener('click', async () => {
+  if (!clearArmed) { clearArmed = true; $('clearTiles').textContent = 'Tik nog een keer om te wissen'; setTimeout(() => { clearArmed = false; $('clearTiles').textContent = 'Offline kaarten wissen'; }, 4000); return; }
+  clearArmed = false; $('clearTiles').textContent = 'Offline kaarten wissen';
+  try { await tileDB.clear(); tileCount = 0; mapStyle = null; applyMapStyle(); } catch { /* */ }
+  updateOfflineStatus();
+});
+addEventListener('offline', () => toast('Geen internet. Opgeslagen kaarten blijven werken; een nieuwe route berekenen kan pas weer met internet.', 6000));
+addEventListener('online', () => toast('Weer verbonden met internet.'));
 
 /* ---------- Onderpaneel in- en uitklappen ---------- */
 function setSheetMin(on) {

@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -38,7 +38,10 @@
         <label class="sr" for="toInput">Bestemming</label>
         <input id="toInput" type="search" placeholder="Waar wil je heen?" autocomplete="off" enterkeyhint="search">
       </div>
-      <button type="button" id="addStopBtn" class="add-stop" hidden>+ Tussenstop</button>
+      <div class="stop-actions">
+        <button type="button" id="addStopBtn" class="add-stop" hidden>+ Tussenstop</button>
+        <button type="button" id="optBtn" class="add-stop" hidden>Snelste volgorde</button>
+      </div>
     </div>
     <div class="ab-side">
       <button type="button" id="settingsBtn" class="icon-btn" aria-label="Vrachtwagen en live verkeer instellen">
@@ -107,7 +110,12 @@
     </div>
     <div class="traffic-line" id="trafficLine" hidden></div>
     <button type="button" id="costLine" class="cost" aria-label="Kosten van deze route, tik om aan te passen" hidden></button>
-    <p id="destName" class="dest"></p>
+    <div class="dest-row">
+      <p id="destName" class="dest"></p>
+      <button type="button" id="favBtn" class="mini fav" aria-label="Bewaar als favoriet" aria-pressed="false">
+        <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
     <p id="routeNote" class="note"></p>
     <div class="actions">
       <button id="cancelBtn" class="btn ghost">Wissen</button>
@@ -192,6 +200,18 @@
       <label><input type="radio" name="font" value="leesbaar"><span style="font-family:'Atkinson Hyperlegible',sans-serif">Extra leesbaar</span></label>
     </div>
 
+    <h3 id="offlineSection">Offline kaarten</h3>
+    <p class="hint">Sla de kaart op je telefoon op voor plekken zonder bereik. Kaarten die je al bekeken hebt, worden ook bewaard. Een nieuwe route berekenen kan alleen met internet.</p>
+    <div class="offline-btns">
+      <button type="button" id="dlRoute" class="btn small">Kaart van mijn route opslaan</button>
+      <button type="button" id="dlArea" class="btn small">Zichtbaar kaartgebied opslaan</button>
+    </div>
+    <div class="checks">
+      <label><input id="autoOffline" type="checkbox"> Route automatisch opslaan bij Start</label>
+    </div>
+    <p id="offlineStatus" class="keystatus offline-status"></p>
+    <button type="button" id="clearTiles" class="btn small danger">Offline kaarten wissen</button>
+
     <h3 id="costSection">Kosten</h3>
     <p class="hint">Voor de schatting van brandstof en tol per route.</p>
     <div class="grid">
@@ -215,8 +235,32 @@
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
 
+<!-- Downloaden van offline kaarten -->
+<div id="dlBar" role="status" aria-live="polite" hidden>
+  <div class="dl-text"><b id="dlTitle">Kaart opslaan…</b><span id="dlCount"></span></div>
+  <div class="dl-track"><i id="dlFill"></i></div>
+  <button type="button" id="dlStop" class="mini" aria-label="Opslaan stoppen">
+    <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+  </button>
+</div>
+
+<!-- Favoriet bewaren -->
+<dialog id="favDlg">
+  <form method="dialog">
+    <h3 class="first">Bewaar als favoriet</h3>
+    <label class="keyfield" for="favName">Naam (bijv. klant of depot)
+      <input id="favName" type="text" autocomplete="off" maxlength="60">
+    </label>
+    <p id="favAddr" class="hint fav-addr"></p>
+    <div class="actions">
+      <button value="cancel" class="btn ghost">Annuleren</button>
+      <button value="ok" class="btn primary">Bewaren</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
