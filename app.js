@@ -31,9 +31,20 @@ const PRESETS = {
   bakwagen: { h: 3.6, w: 2.55, l: 10, wt: 18, ax: 10 },
   bestel: { h: 2.7, w: 2.1, l: 6.5, wt: 3.5, ax: 2 },
 };
-const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true };
+// Tol voor vrachtwagens in euro per km (schatting voor een zware trekker-oplegger, Euro VI). Zelf aan te passen.
+const TOLL_COUNTRIES = { NL: 'Nederland', BE: 'België', DE: 'Duitsland', FR: 'Frankrijk', LU: 'Luxemburg', AT: 'Oostenrijk',
+  CH: 'Zwitserland', DK: 'Denemarken', PL: 'Polen', CZ: 'Tsjechië', IT: 'Italië', ES: 'Spanje', PT: 'Portugal',
+  HU: 'Hongarije', SK: 'Slowakije', SI: 'Slovenië', GB: 'Verenigd Koninkrijk', SE: 'Zweden', NO: 'Noorwegen' };
+const TOLL_DEFAULTS = { NL: 0.19, BE: 0.20, DE: 0.35, FR: 0.25, LU: 0, AT: 0.45, CH: 1.20, DK: 0.15, PL: 0.10, CZ: 0.20,
+  IT: 0.20, ES: 0.15, PT: 0.20, HU: 0.30, SK: 0.25, SI: 0.30, GB: 0, SE: 0, NO: 0 };
+const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de rest op snelwegen
+const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
+  fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS } };
 function loadCfg() {
-  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem('truckroute.cfg') || '{}') }; }
+  try {
+    const saved = JSON.parse(localStorage.getItem('truckroute.cfg') || '{}');
+    return { ...DEFAULTS, ...saved, tollRates: { ...TOLL_DEFAULTS, ...(saved.tollRates || {}) } };
+  }
   catch { return { ...DEFAULTS }; }
 }
 function saveCfg() { try { localStorage.setItem('truckroute.cfg', JSON.stringify(cfg)); } catch { /* geen opslag */ } }
@@ -484,7 +495,7 @@ function ttParams(sections) {
 async function ttRoute(points, heading, alts = 0) {
   const locs = points.map((p) => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(':');
   let r;
-  for (const sections of [['traffic', 'lanes', 'speedLimit'], ['traffic']]) {
+  for (const sections of [['traffic', 'lanes', 'speedLimit', 'motorway', 'tollRoad'], ['traffic', 'lanes', 'speedLimit'], ['traffic']]) {
     const q = ttParams(sections);
     if (heading != null) q.set('vehicleHeading', Math.round(heading));
     if (alts) q.set('maxAlternatives', alts);
@@ -511,18 +522,20 @@ function ttParse(route) {
       idx: Math.min(last, Math.max(0, i.pointIndex ?? 0)), kind: TT_KIND[i.maneuver] || 'straight',
       text: i.message || '', alert: i.message || '', now: i.message || '',
       street: i.street || '', roads, cumTime: i.travelTimeInSeconds ?? 0,
+      mw: roads.some((r) => /^[AE]\s?\d/.test(r)),
     };
   });
-  const traffic = [], lanes = [], limits = [];
+  const traffic = [], lanes = [], limits = [], mwRanges = [];
   for (const s of route.sections || []) {
     const from = s.startPointIndex ?? 0, to = s.endPointIndex ?? from;
     if (s.sectionType === 'TRAFFIC') traffic.push({ from, to, cat: s.simpleCategory || 'JAM', delay: s.delayInSeconds || 0, mag: s.magnitudeOfDelay ?? 2 });
     else if (s.sectionType === 'LANES' && Array.isArray(s.lanes)) lanes.push({ from, to, lanes: s.lanes });
     else if (s.sectionType === 'SPEED_LIMIT' && s.maxSpeedLimitInKmh) limits.push({ from, to, kmh: s.maxSpeedLimitInKmh });
+    else if (s.sectionType === 'MOTORWAY' || s.sectionType === 'TOLL_ROAD') mwRanges.push({ from, to });
   }
   const sum = route.summary || {};
   return finishRoute({ coords, steps, time: sum.travelTimeInSeconds ?? 0, delay: sum.trafficDelayInSeconds ?? 0,
-    traffic, lanes, limits, live: true, hasToll: false });
+    traffic, lanes, limits, mwRanges, live: true, hasToll: mwRanges.length > 0 && (route.sections || []).some((x) => x.sectionType === 'TOLL_ROAD') });
 }
 
 // Valhalla: gratis vrachtwagenroute zonder verkeersinfo
@@ -559,7 +572,8 @@ function vhParse(trip) {
       if (exit) roads.unshift(`Afrit ${exit}`);
       steps.push({ idx: m.begin_shape_index + offset, kind: VH_KIND[m.type] || 'straight', text: m.instruction,
         alert: m.verbal_transition_alert_instruction || m.instruction, now: m.verbal_pre_transition_instruction || m.instruction,
-        street: names.find((n) => !roads.includes(n)) || '', roads, cumTime: t });
+        street: names.find((n) => !roads.includes(n)) || '', roads, cumTime: t,
+        mw: !!(m.highway || m.toll) || roads.some((r) => /^[AE]\s?\d/.test(r)) });
       t += m.time || 0;
     }
   }
@@ -571,7 +585,68 @@ function finishRoute(rt) {
   for (let i = 1; i < rt.coords.length; i++) cum.push(cum[i - 1] + dist(rt.coords[i - 1], rt.coords[i]));
   rt.cum = cum; rt.total = cum[cum.length - 1];
   rt.steps.forEach((s) => { s.d = cum[s.idx]; s.key = `${rt.coords[s.idx][0].toFixed(4)},${rt.coords[s.idx][1].toFixed(4)},${s.kind}`; });
+  rt.countryKm = measureCountries(rt);
   return rt;
+}
+
+/* ---------- Kosten: brandstof en tol ---------- */
+function inRing(x, y, r) {
+  let inside = false;
+  for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+    const xi = r[i], yi = r[i + 1], xj = r[j], yj = r[j + 1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function countryAt(x, y, hint) {
+  if (typeof COUNTRY_SHAPES === 'undefined') return hint || '??';
+  const hit = (s) => x >= s[1][0] && x <= s[1][2] && y >= s[1][1] && y <= s[1][3] && inRing(x, y, s[2]);
+  if (hint) for (const s of COUNTRY_SHAPES) if (s[0] === hint && hit(s)) return hint;
+  for (const s of COUNTRY_SHAPES) if (hit(s)) return s[0];
+  return hint || '??'; // net naast een grove grens: houd het vorige land aan
+}
+// Kilometers per land, totaal en op snelwegen (tolwegen).
+function measureCountries(rt) {
+  const n = rt.coords.length, mw = new Uint8Array(Math.max(0, n - 1));
+  if (rt.mwRanges?.length) rt.mwRanges.forEach((r) => mw.fill(1, r.from, r.to));
+  else rt.steps.forEach((s, k) => { if (s.mw) mw.fill(1, s.idx, rt.steps[k + 1]?.idx ?? n - 1); });
+  const res = {};
+  let cc = null, lastCheck = -1e9;
+  for (let i = 0; i < n - 1; i++) {
+    if (rt.cum[i] - lastCheck > 1000 || cc === null) { cc = countryAt(rt.coords[i][0], rt.coords[i][1], cc); lastCheck = rt.cum[i]; }
+    const len = rt.cum[i + 1] - rt.cum[i];
+    const e = res[cc] || (res[cc] = { all: 0, mw: 0 });
+    e.all += len; if (mw[i]) e.mw += len;
+  }
+  return res;
+}
+function routeCost(rt) {
+  const km = rt.total / 1000;
+  const liters = km * cfg.fuelUse / 100;
+  const fuel = liters * cfg.fuelPrice;
+  const tolls = [];
+  for (const [c, e] of Object.entries(rt.countryKm || {})) {
+    const rate = cfg.tollRates[c] ?? 0;
+    const tkm = (TOLL_ALL_ROADS[c] ? e.all : e.mw) / 1000;
+    if (rate > 0 && tkm >= 1) tolls.push({ c, km: tkm, eur: tkm * rate });
+  }
+  tolls.sort((a, b) => b.eur - a.eur);
+  const toll = tolls.reduce((s, t) => s + t.eur, 0);
+  return { liters, fuel, toll, tolls, total: fuel + toll };
+}
+const eur = (n) => `€ ${Math.round(n).toLocaleString('nl-NL')}`;
+function renderCost() {
+  const box = $('costLine'), rt = state.route;
+  if (!rt || state.navigating) { box.hidden = true; return; }
+  const c = routeCost(rt);
+  box.replaceChildren();
+  const head = document.createElement('b'); head.textContent = `≈ ${eur(c.total)}`;
+  const parts = document.createElement('span');
+  parts.textContent = `Diesel ${eur(c.fuel)} (${Math.round(c.liters)} l) · Tol ${c.toll ? eur(c.toll) : '€ 0'}`;
+  const det = document.createElement('small');
+  det.textContent = c.tolls.length ? c.tolls.map((t) => `${t.c} ${Math.round(t.km)} km ${eur(t.eur)}`).join(' · ') : 'Geen tolwegen voor vrachtwagens gevonden op deze route';
+  box.append(head, parts, det);
+  box.hidden = false;
 }
 function timeLeft(rt, along) {
   const st = rt.steps;
@@ -668,11 +743,13 @@ function renderAlts() {
     tag.className = extra < 60 ? 'best' : '';
     const meta = document.createElement('span'); meta.className = 'alt-meta';
     const bits = [fmtDist(rt.total)];
-    if (rt.hasToll) bits.push('tol');
     if (rt.live && rt.delay >= 120) bits.push(`+${fmtMin(rt.delay)} file`);
     meta.textContent = bits.join(' · ');
+    const price = document.createElement('span'); price.className = 'alt-meta alt-cost';
+    const c = routeCost(rt);
+    price.textContent = `${eur(c.total)}${c.toll ? ` · tol ${eur(c.toll)}` : ''}`;
     const via = document.createElement('span'); via.className = 'alt-via'; via.textContent = rt.via || `Route ${i + 1}`;
-    b.append(t, tag, via, meta);
+    b.append(t, tag, via, meta, price);
     b.addEventListener('click', () => selectRoute(i));
     row.append(b);
   });
@@ -709,13 +786,14 @@ function drawRoute() {
 }
 function clearStats() { ['sTime', 'sDist', 'sEta'].forEach((id) => { $(id).textContent = '–'; }); $('trafficLine').hidden = true; }
 function renderSummary(sec, meters) {
+  renderCost();
   $('sTime').textContent = fmtDur(sec);
   $('sDist').textContent = fmtDist(meters);
   $('sEta').textContent = fmtEta(sec);
   const rt = state.route, tl = $('trafficLine');
   if (!rt) { tl.hidden = true; return; }
   tl.hidden = false;
-  if (!rt.live) { tl.className = 'traffic-line'; tl.textContent = 'Zonder live verkeer · voeg een TomTom-sleutel toe'; return; }
+  if (!rt.live) { tl.className = 'traffic-line'; tl.textContent = 'Zonder live verkeer'; return; }
   const ahead = rt.traffic.filter((t) => t.to > state.idx);
   const delay = ahead.reduce((s, t) => s + t.delay, 0);
   if (delay >= 600) { tl.className = 'traffic-line jam'; tl.textContent = `Files: +${fmtMin(delay)} vertraging`; }
@@ -1051,7 +1129,22 @@ function renderChips() {
   tc.textContent = hasLive() ? 'Live verkeer aan' : 'Live verkeer uit';
   tc.classList.toggle('live', hasLive());
 }
+function buildTollInputs() {
+  const box = $('tollRates'); if (box.childElementCount) return;
+  for (const [c, name] of Object.entries(TOLL_COUNTRIES)) {
+    const l = document.createElement('label');
+    l.append(`${name}${TOLL_ALL_ROADS[c] ? ' (alle wegen)' : ''}`);
+    const sp = document.createElement('span');
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.step = '0.01'; inp.min = '0'; inp.inputMode = 'decimal'; inp.id = `toll-${c}`;
+    sp.append('€', inp, '/km');
+    l.append(sp); box.append(l);
+  }
+}
 function fillForm(v) {
+  buildTollInputs();
+  $('fuelUse').value = v.fuelUse; $('fuelPrice').value = v.fuelPrice;
+  for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = v.tollRates?.[c] ?? TOLL_DEFAULTS[c];
   FIELDS.forEach((k) => { $(k).value = v[k]; });
   $('hz').checked = !!v.hz; $('toll').checked = !!v.toll; $('ferry').checked = !!v.ferry;
 }
@@ -1079,6 +1172,10 @@ $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') return;
   FIELDS.forEach((k) => { const v = parseFloat(String($(k).value).replace(',', '.')); if (!Number.isNaN(v) && v > 0) cfg[k] = v; });
   cfg.hz = $('hz').checked; cfg.toll = $('toll').checked; cfg.ferry = $('ferry').checked;
+  const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
+  if (num('fuelUse') > 0) cfg.fuelUse = num('fuelUse');
+  if (num('fuelPrice') > 0) cfg.fuelPrice = num('fuelPrice');
+  for (const c of Object.keys(TOLL_COUNTRIES)) { const v = num(`toll-${c}`); if (v >= 0) cfg.tollRates[c] = v; }
   const keyChanged = cfg.ttKey !== $('ttKey').value.trim();
   cfg.ttKey = $('ttKey').value.trim();
   saveCfg(); renderChips();
@@ -1086,8 +1183,26 @@ $('settings').addEventListener('close', () => {
   toast(keyChanged && hasLive() ? 'Opgeslagen. Live verkeer staat aan.' : 'Instellingen opgeslagen');
   if (state.dest && !state.navigating) planRoute();
 });
+$('resetTolls').addEventListener('click', () => {
+  for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = TOLL_DEFAULTS[c];
+});
+$('costLine').addEventListener('click', () => {
+  openSettings(); const sec = $('costSection'); sec.scrollIntoView({ block: 'start' });
+});
 
 /* ---------- Start ---------- */
+// Knoppen en meldingen schuiven mee met de hoogte van het onderpaneel.
+function syncSheetHeight() {
+  const sh = $('sheet');
+  const h = sh.hidden ? 0 : Math.round(sh.getBoundingClientRect().height - parseFloat(getComputedStyle(sh).paddingBottom || 0));
+  document.documentElement.style.setProperty('--sheet-h', `${Math.max(0, h)}px`);
+  // Te weinig ruimte boven het paneel? Zet de knoppen naast elkaar.
+  const top = document.body.classList.contains('navigating') ? $('navBar') : $('planBar');
+  const free = innerHeight - h - top.getBoundingClientRect().bottom;
+  $('fabs').classList.toggle('row', free < 4 * 62 + 30);
+}
+if ('ResizeObserver' in window) new ResizeObserver(syncSheetHeight).observe($('sheet'));
+new MutationObserver(syncSheetHeight).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
 renderChips(); renderVoice(); showSheet('none'); setGps('zoeken');
 startGps();
 if (DEMO) toast(`Demomodus: GPS wordt gesimuleerd vanaf Utrecht${DEMO_SPEEDUP > 1 ? ` (${DEMO_SPEEDUP}x sneller)` : ''}.`, 5000);

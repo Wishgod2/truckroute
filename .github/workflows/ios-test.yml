@@ -15,7 +15,7 @@ jobs:
       - name: Bouwen voor de simulator
         run: |
           mkdir -p ios/www
-          cp -R index.html app.js style.css manifest.webmanifest icons vendor ios/www/
+          cp -R index.html app.js countries.js style.css manifest.webmanifest icons vendor ios/www/
           brew install xcodegen
           cd ios && xcodegen generate
           xcodebuild -project TruckRoute.xcodeproj -scheme TruckRoute -configuration Debug \

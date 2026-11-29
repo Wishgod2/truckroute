@@ -27,6 +27,12 @@ Tik op het vrachtwagen-icoon › **Live verkeer** en plak een gratis TomTom-sleu
 (developer.tomtom.com › Dashboard › Keys). Dan krijg je files op de kaart, vertraging in je
 aankomsttijd, snellere routes bij files, rijstrookadvies en maximumsnelheden.
 
+## Routes kiezen en kosten
+Na het zoeken zie je tot 3 routes met reistijd, afstand en geschatte kosten (diesel + tol).
+Tik op een kaartje of op een grijze lijn om die route te kiezen. Verbruik, dieselprijs en
+toltarieven per land stel je in bij het vrachtwagen-icoon › Kosten. De tol is een schatting
+op basis van snelwegkilometers per land.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

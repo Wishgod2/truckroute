@@ -17,7 +17,7 @@ jobs:
       - name: Webbestanden in de app zetten
         run: |
           mkdir -p ios/www
-          cp -R index.html app.js style.css manifest.webmanifest icons vendor ios/www/
+          cp -R index.html app.js countries.js style.css manifest.webmanifest icons vendor ios/www/
 
       - name: Xcode-project maken
         run: |
