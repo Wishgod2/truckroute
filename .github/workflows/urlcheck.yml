@@ -1,0 +1,35 @@
+name: Bronnen controleren
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Adressen testen
+        run: |
+          mkdir -p out
+          check() { echo "== $1" >> out/result.txt; curl -s -o /tmp/body -D /tmp/h -H 'Origin: https://wishgod2.github.io' -w 'status=%{http_code} type=%{content_type} size=%{size_download}\n' "$2" >> out/result.txt; grep -i 'access-control-allow-origin' /tmp/h >> out/result.txt || echo 'geen CORS-header' >> out/result.txt; file /tmp/body >> out/result.txt; }
+          check pdok-HR-NL https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/18/135280/86238.jpeg
+          check pdok-25-NL https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_ortho25/EPSG:3857/18/135280/86238.jpeg
+          check pdok-HR-DE https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/18/136533/87177.jpeg
+          check pdok-HR-z20 https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/20/541122/344952.jpeg
+          check pdok-caps "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0?request=GetCapabilities&service=WMTS"
+          grep -o '<ows:Identifier>[^<]*</ows:Identifier>' /tmp/body | sort -u | head -40 >> out/result.txt || true
+          check esri-NL https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/86238/135280
+          check esri-DE https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/18/87177/136533
+          check esri-labels https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/12/1350/2113
+          cat out/result.txt
+
+      - name: Resultaat opslaan op branch url-check
+        run: |
+          cd out
+          git init -q -b url-check
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A && git commit -qm "Bronnen controleren"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" url-check
