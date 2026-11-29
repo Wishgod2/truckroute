@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -55,8 +55,6 @@
   <ul id="results" class="card" hidden></ul>
   <div class="chips">
     <button type="button" id="gpsChip" class="chip"><i></i><span>GPS zoeken…</span></button>
-    <button type="button" id="truckChip" class="chip"></button>
-    <button type="button" id="trafficChip" class="chip"></button>
   </div>
 </header>
 
@@ -73,22 +71,26 @@
   <div class="nav-subs">
     <div id="mThen" class="sub" hidden></div>
     <div id="jamBanner" class="sub jam" hidden></div>
+    <div id="camBanner" class="sub cam" hidden></div>
   </div>
 </header>
 
-<!-- Knoppen rechts -->
+<!-- Knoppen rechts: kaartopties en mijn positie -->
 <div id="fabs">
-  <button id="satBtn" class="fab" aria-label="Satellietbeeld aan/uit" title="Satelliet">
+  <div id="optPanel" class="opt-panel" hidden>
+    <div class="opt-head"><b>Kaart en meldingen</b>
+      <button type="button" id="optClose" class="mini" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
+    </div>
+    <button type="button" id="satBtn" class="opt-row"><span>Satellietbeeld</span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="trafficBtn" class="opt-row"><span>Files en verkeer<small id="trafficChip"></small></span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="poiBtn" class="opt-row"><span>Truckparkings en tanken</span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="camBtn" class="opt-row"><span>Flitsers<small id="camNote">Vaste flitsers met melding</small></span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="voiceBtn" class="opt-row"><span>Gesproken aanwijzingen</span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="truckChip" class="opt-truck"></button>
+    <button type="button" id="moreSettings" class="btn small opt-more">Alle instellingen</button>
+  </div>
+  <button id="layersBtn" class="fab" aria-label="Kaartopties" aria-expanded="false" aria-controls="optPanel" title="Kaartopties">
     <svg viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-  </button>
-  <button id="trafficBtn" class="fab" aria-label="Verkeer op de kaart aan/uit" title="Live verkeer">
-    <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7" r="1.8" fill="#e5412f"/><circle cx="12" cy="12" r="1.8" fill="#f5a400"/><circle cx="12" cy="17" r="1.8" fill="#2fa45a"/></svg>
-  </button>
-  <button id="poiBtn" class="fab" aria-label="Truckparkings en tankstations" title="Parkings &amp; tanken">
-    <svg viewBox="0 0 24 24"><path d="M6 21V4h7a4.5 4.5 0 0 1 0 9H6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"/></svg>
-  </button>
-  <button id="voiceBtn" class="fab" aria-label="Spraak aan/uit" title="Spraak">
-    <svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path class="wave" d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="mute" d="M16 9l5 6M21 9l-5 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
   <button id="locateBtn" class="fab follow" aria-label="Centreer op mijn positie" title="Mijn positie">
     <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
@@ -282,6 +284,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

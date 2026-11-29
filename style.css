@@ -119,10 +119,6 @@ button { cursor: pointer; }
 .fab.on { background: var(--accent); color: var(--accent-fg); }
 #fabs.row { flex-direction: row; }
 #fabs.gone { display: none; }
-#fabs.compact #trafficBtn, #fabs.compact #poiBtn { display: none; }
-#voiceBtn .mute { display: none; }
-#voiceBtn.off .mute { display: inline; }
-#voiceBtn.off .wave { display: none; }
 #locateBtn.follow { color: var(--route); }
 
 #speedCluster { position: fixed; z-index: 5; left: max(12px, var(--sl)); bottom: calc((var(--sheet-h, 0px) + 14px + var(--sb)) / var(--ui-zoom)); display: flex; flex-direction: column; gap: 8px; align-items: center; }
@@ -231,6 +227,34 @@ body.sheet-min .btn.primary { min-height: 50px; padding: 0 18px; }
 .grid select, .adr-row select { width: 100%; min-width: 0; padding: 10px 8px; border: 2px solid var(--line); border-radius: 10px; background: var(--panel-2); font: 600 16px var(--font); color: var(--fg); }
 .checks .adr-row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-left: 32px; font-size: 13px; color: var(--muted); }
 .small-note { font-size: 12px; margin-top: 10px; }
+
+/* Kaartopties-paneel */
+.opt-panel { position: absolute; right: 0; bottom: calc(100% + 10px); max-height: calc((100vh - var(--st) - var(--sheet-h, 0px) - var(--sb) - 200px) / var(--ui-zoom)); overflow-y: auto; width: min(300px, calc((100vw - 24px) / var(--ui-zoom))); background: var(--panel); color: var(--fg); border-radius: 18px; box-shadow: var(--shadow); padding: 6px 6px 10px; display: flex; flex-direction: column; }
+.opt-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 4px 6px 12px; font: 700 19px/1.1 var(--display); }
+.opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 6px 12px; border: 0; border-radius: 12px; background: transparent; text-align: left; font-size: 16px; font-weight: 600; }
+.opt-row:active { background: var(--panel-2); }
+.opt-row span { display: flex; flex-direction: column; min-width: 0; }
+.opt-row small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.opt-row small:empty { display: none; }
+.sw { position: relative; flex: none; width: 46px; height: 28px; border-radius: 14px; background: var(--line); transition: background .15s; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.3); transition: transform .15s; }
+.opt-row.on .sw, #voiceBtn:not(.off) .sw { background: var(--good); }
+.opt-row.on .sw::after, #voiceBtn:not(.off) .sw::after { transform: translateX(18px); }
+.opt-truck { margin: 6px 6px 0; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--panel-2); text-align: left; font: 600 15px/1.2 var(--display); letter-spacing: .03em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.opt-more { margin: 8px 6px 0; }
+#layersBtn[aria-expanded="true"] { background: var(--accent); color: var(--accent-fg); }
+#fabs:has(#optPanel:not([hidden])) { z-index: 8; }
+#gpsChip.ok { display: none; }
+
+/* Files en flitsers */
+.jam-pill { padding: 3px 8px; border-radius: 999px; font: 700 14px/1 var(--display); color: #fff; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.35); white-space: nowrap; cursor: pointer; font-variant-numeric: tabular-nums; }
+.jam-pill.m1 { background: #e0a100; color: #1b1300; }
+.jam-pill.m2 { background: #f08a00; }
+.jam-pill.m3 { background: #e5412f; }
+.jam-pill.closed { background: #7a1010; }
+.cammark { width: 26px; height: 26px; border-radius: 6px; background: #fff; border: 2px solid #1c232c; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+.cammark svg { width: 18px; height: 18px; }
+.sub.cam { background: #1c232c; border: 2px solid var(--accent); }
 
 /* Kosten */
 .cost { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 10px; width: 100%; margin-top: 10px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--panel-2); text-align: left; }

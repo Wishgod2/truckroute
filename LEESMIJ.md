@@ -45,6 +45,13 @@ op basis van snelwegkilometers per land.
 - Instellingen › **Offline kaarten**: sla de kaart van je route of van een gebied op. Zonder internet
   zie je die kaart nog steeds. Een nieuwe route berekenen kan alleen met internet.
 
+## Kaartopties, files en flitsers
+- Rechtsonder staan nog twee knoppen: **Kaartopties** (satelliet, files, parkings, flitsers, spraak,
+  alle instellingen) en **Mijn positie**.
+- Files staan als oranje of rode lijn op de weg, met de vertraging erbij (bijv. +12 min). Tik erop voor details.
+- Vaste flitsers komen uit OpenStreetMap. In Duitsland, Frankrijk en Zwitserland staan de meldingen
+  automatisch uit, omdat ze daar verboden zijn.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

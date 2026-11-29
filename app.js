@@ -41,7 +41,7 @@ const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de res
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
   theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
-  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false };
+  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -361,19 +361,89 @@ map.on('mouseenter', 'route-alts-hit', () => { map.getCanvas().style.cursor = 'p
 map.on('mouseleave', 'route-alts-hit', () => { map.getCanvas().style.cursor = ''; });
 function applyTrafficLayer() {
   if (!map.isStyleLoaded() && !map.getLayer('route-casing')) return;
-  ['tt-flow', 'tt-inc'].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); });
+  ['inc-line', 'inc-casing', 'tt-flow', 'tt-inc'].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); });
+  ['incidents', 'tt-flow', 'tt-inc'].forEach((id) => { if (map.getSource(id)) map.removeSource(id); });
   $('trafficBtn').classList.toggle('on', hasLive() && cfg.trafficLayer);
-  if (!hasLive() || !cfg.trafficLayer) return;
+  if (!hasLive() || !cfg.trafficLayer) { clearIncidents(); return; }
   const k = encodeURIComponent(cfg.ttKey);
-  const flowStyle = isDark() ? 'relative0-dark' : 'relative0';
+  // Alleen vertraging tonen (geen groene lijnen voor vrije doorgang): rustiger beeld.
   map.addSource('tt-flow', { type: 'raster', tileSize: 256, attribution: '© TomTom verkeer',
-    tiles: [`${API.tomtom}/traffic/map/4/tile/flow/${flowStyle}/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
-  map.addSource('tt-inc', { type: 'raster', tileSize: 256,
-    tiles: [`${API.tomtom}/traffic/map/4/tile/incidents/s3/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
-  const before = map.getLayer('route-casing') ? 'route-casing' : undefined;
-  map.addLayer({ id: 'tt-flow', type: 'raster', source: 'tt-flow', paint: { 'raster-opacity': 0.9 } }, before);
-  map.addLayer({ id: 'tt-inc', type: 'raster', source: 'tt-inc', minzoom: 9 }, before);
+    tiles: [`${API.tomtom}/traffic/map/4/tile/flow/relative-delay/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
+  map.addSource('incidents', { type: 'geojson', data: INC.data || EMPTY });
+  const before = map.getLayer('route-alts-casing') ? 'route-alts-casing' : map.getLayer('route-casing') ? 'route-casing' : undefined;
+  map.addLayer({ id: 'tt-flow', type: 'raster', source: 'tt-flow', paint: { 'raster-opacity': 0.75 } }, before);
+  const w = (a, b) => ['interpolate', ['linear'], ['zoom'], 7, a, 16, b];
+  map.addLayer({ id: 'inc-casing', type: 'line', source: 'incidents', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-width': w(4, 14), 'line-opacity': 0.9 } }, before);
+  map.addLayer({ id: 'inc-line', type: 'line', source: 'incidents', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-width': w(2.5, 10), 'line-color': ['case', ['==', ['get', 'cat'], 8], '#7a1010', ['>=', ['get', 'mag'], 3], '#e5412f',
+      ['==', ['get', 'mag'], 2], '#f08a00', '#e0a100'] } }, before);
+  loadIncidents(true);
 }
+
+/* ---------- Files en meldingen (TomTom), als lijnen met vertraging ---------- */
+const INC = { data: null, bbox: null, last: 0, markers: [], timer: null, busy: false };
+const INC_TEXT = { 1: 'Ongeval', 2: 'Mist', 3: 'Gevaarlijke situatie', 4: 'Regen', 5: 'Gladheid', 6: 'File', 7: 'Rijstrook dicht',
+  8: 'Weg afgesloten', 9: 'Wegwerkzaamheden', 10: 'Harde wind', 11: 'Wateroverlast', 14: 'Pechgeval' };
+function clearIncidents() {
+  INC.markers.forEach((m) => m.remove()); INC.markers = []; INC.data = null; INC.bbox = null;
+  map.getSource('incidents')?.setData(EMPTY);
+}
+async function loadIncidents(force = false) {
+  if (!hasLive() || !cfg.trafficLayer || INC.busy) return;
+  if (map.getZoom() < 7.5) { INC.markers.forEach((m) => m.remove()); INC.markers = []; map.getSource('incidents')?.setData(EMPTY); INC.bbox = null; return; }
+  const b = map.getBounds();
+  const inside = INC.bbox && b.getWest() >= INC.bbox[0] && b.getSouth() >= INC.bbox[1] && b.getEast() <= INC.bbox[2] && b.getNorth() <= INC.bbox[3];
+  if (!force && inside && Date.now() - INC.last < 180000) return;
+  if (!force && Date.now() - INC.last < 15000) { clearTimeout(INC.timer); INC.timer = setTimeout(() => loadIncidents(), 15000); return; }
+  // Iets ruimer ophalen dan het beeld, maar binnen de limiet van TomTom (10.000 km²).
+  const c = b.getCenter();
+  let hw = (b.getEast() - b.getWest()) * 0.65, hh = (b.getNorth() - b.getSouth()) * 0.65;
+  const km2 = (2 * hw * 111 * Math.cos(rad(c.lat))) * (2 * hh * 111);
+  if (km2 > 9500) { const f = Math.sqrt(9500 / km2); hw *= f; hh *= f; }
+  const bbox = [c.lng - hw, c.lat - hh, c.lng + hw, c.lat + hh];
+  const fields = '{incidents{type,geometry{type,coordinates},properties{iconCategory,magnitudeOfDelay,events{description,code},from,to,length,delay,roadNumbers}}}';
+  INC.busy = true;
+  try {
+    const r = await fetch(`${API.tomtom}/traffic/services/5/incidentDetails?key=${encodeURIComponent(cfg.ttKey)}&bbox=${bbox.map((v) => v.toFixed(4)).join(',')}&fields=${encodeURIComponent(fields)}&language=nl-NL&timeValidityFilter=present`);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    INC.bbox = bbox; INC.last = Date.now();
+    renderIncidents(j.incidents || []);
+  } catch { /* volgende keer opnieuw */ }
+  finally { INC.busy = false; }
+}
+function renderIncidents(list) {
+  INC.markers.forEach((m) => m.remove()); INC.markers = [];
+  const feats = [];
+  for (const inc of list) {
+    const p = inc.properties || {}, g = inc.geometry || {};
+    const mag = p.magnitudeOfDelay ?? 0, cat = p.iconCategory ?? 0, delay = p.delay || 0;
+    if (g.type === 'LineString' && g.coordinates?.length > 1) feats.push({ type: 'Feature', geometry: g, properties: { mag, cat, delay } });
+    if (delay < 60 && cat !== 8) continue;
+    const coords = g.type === 'LineString' ? g.coordinates : [g.coordinates];
+    const mid = coords[Math.floor(coords.length / 2)];
+    if (!mid) continue;
+    const el = document.createElement('div');
+    el.className = `jam-pill ${cat === 8 ? 'closed' : `m${Math.min(3, Math.max(1, mag))}`}`;
+    el.textContent = cat === 8 ? 'Dicht' : `+${Math.round(delay / 60)} min`;
+    const box = document.createElement('div'); box.className = 'pop';
+    const h = document.createElement('h3'); h.textContent = p.events?.[0]?.description || INC_TEXT[cat] || 'Verkeersmelding'; box.append(h);
+    const lines = [];
+    if (p.roadNumbers?.length) lines.push(p.roadNumbers.join(', '));
+    if (p.from || p.to) lines.push([p.from, p.to].filter(Boolean).join(' → '));
+    if (p.length) lines.push(`Lengte: ${fmtDist(p.length)}`);
+    if (delay) lines.push(`Vertraging: ${fmtMin(delay)}`);
+    for (const l of lines) { const e = document.createElement('p'); e.textContent = l; box.append(e); }
+    INC.markers.push(new maplibregl.Marker({ element: el }).setLngLat(mid)
+      .setPopup(new maplibregl.Popup({ offset: 14, maxWidth: '280px' }).setDOMContent(box)).addTo(map));
+    if (INC.markers.length >= 80) break;
+  }
+  INC.data = { type: 'FeatureCollection', features: feats };
+  map.getSource('incidents')?.setData(INC.data);
+}
+map.on('moveend', () => loadIncidents());
+setInterval(() => { if (document.visibilityState === 'visible') loadIncidents(true); }, 180000);
 
 // Eigen positie
 const meEl = document.createElement('div');
@@ -582,7 +652,7 @@ function showQuickList() {
   }
   ul.hidden = false;
 }
-map.on('click', () => { $('results').hidden = true; document.activeElement?.blur?.(); });
+map.on('click', () => { $('results').hidden = true; document.activeElement?.blur?.(); setPanel(false); });
 function renderFavBtn() {
   const on = !!(state.dest && findFav(state.dest));
   $('favBtn').setAttribute('aria-pressed', String(on));
@@ -1110,6 +1180,7 @@ function setRoute(rt) {
   if (rt.hasFerry) notes.push('bevat een veerpont');
   $('routeNote').textContent = notes.length ? `Let op: route ${notes.join(' en ')}.` : '';
   if (state.poiOn && !state.navigating) loadPois();
+  if (cfg.cams) { if (CAM.list.length && CAM.loadedFor?.startsWith('route')) { CAM.loadedFor = null; } loadCams().then(matchCamsToRoute); }
   if (AUTO_START && !autoDone && !state.navigating) { autoDone = true; setTimeout(startNav, 1500); }
   if (params.has('look') && !autoDone) { autoDone = true; setTimeout(() => $('lookBtn').click(), 1500); }
 }
@@ -1181,6 +1252,7 @@ function track() {
   showStep(step, dm, rt.steps[si + 1]);
   showLanes(rt, best.i, step, dm);
   jamAhead(rt, along);
+  camAhead(along);
   announce(step, dm);
   drawRoute();
 
@@ -1337,6 +1409,7 @@ function stopNav(clear = false) {
 function clearAll() {
   state.dest = null; state.route = null; state.routes = []; state.pendingRoute = false;
   state.stops = []; state.addingStop = false; renderStops();
+  if (cfg.cams) { clearCams(); loadCams(); }
   document.body.classList.remove('sheet-min');
   destMarker.remove(); drawRoute(); drawAlts(); renderAlts(); showSheet('none');
   $('toInput').value = '';
@@ -1473,6 +1546,18 @@ $('locateBtn').addEventListener('click', () => {
   if (!state.pos) { gpsHelp(); return; }
   setFollow(true); camera();
 });
+function setPanel(open) {
+  $('optPanel').hidden = !open;
+  $('layersBtn').setAttribute('aria-expanded', String(open));
+}
+$('layersBtn').addEventListener('click', () => setPanel($('optPanel').hidden));
+$('optClose').addEventListener('click', () => setPanel(false));
+$('moreSettings').addEventListener('click', () => { setPanel(false); openSettings(); });
+$('camBtn').addEventListener('click', () => {
+  cfg.cams = !cfg.cams; saveCfg(); renderCams();
+  if (cfg.cams) loadCams(); else clearCams();
+  toast(cfg.cams ? 'Flitsers aan' : 'Flitsers uit');
+});
 $('poiBtn').addEventListener('click', () => {
   state.poiOn = !state.poiOn;
   $('poiBtn').classList.toggle('on', state.poiOn);
@@ -1489,7 +1574,7 @@ $('lookBtn').addEventListener('click', () => {
   setFollow(false);
   setTimeout(() => map.flyTo({ center: pt(state.dest), zoom: 18.3, pitch: 0, bearing: 0, duration: 1600,
     padding: { top: $('planBar').getBoundingClientRect().bottom, bottom: $('sheet').getBoundingClientRect().height, left: 0, right: 0 } }), 250);
-  toast('Je bestemming van boven. Tik op de laagknop om terug te gaan naar de kaart.', 5000);
+  toast('Je bestemming van boven. Terug naar de kaart via Kaartopties › Satellietbeeld.', 5000);
 });
 $('trafficBtn').addEventListener('click', () => {
   if (!hasLive()) { toast('Live verkeer staat nog uit. Voeg een gratis TomTom-sleutel toe bij de instellingen.', 5000); openSettings(true); return; }
@@ -1538,9 +1623,9 @@ $('settings').addEventListener('change', (e) => { if (LOOK_KEYS.includes(e.targe
 
 const FIELDS = ['h', 'w', 'l', 'wt', 'ax'];
 function renderChips() {
-  $('truckChip').textContent = `${nl(cfg.h, 2)} m · ${nl(cfg.wt)} t · ${nl(cfg.l)} m${cfg.hz ? ' · ADR' : ''}`;
+  $('truckChip').textContent = `Mijn vrachtwagen: ${nl(cfg.h, 2)} m · ${nl(cfg.wt)} t · ${nl(cfg.l)} m${cfg.hz ? ' · ADR' : ''}`;
   const tc = $('trafficChip');
-  tc.textContent = hasLive() ? 'Live verkeer aan' : 'Live verkeer uit';
+  tc.textContent = hasLive() ? '' : 'Vraagt een gratis TomTom-sleutel';
   tc.classList.toggle('live', hasLive());
 }
 function buildTollInputs() {
@@ -1575,8 +1660,7 @@ $('settingsBtn').addEventListener('click', () => openSettings());
 $('hz').addEventListener('change', () => { $('adrRow').hidden = !$('hz').checked; });
 // Tik naast het menu = sluiten zonder opslaan.
 $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) $('settings').close('cancel'); });
-$('truckChip').addEventListener('click', () => openSettings());
-$('trafficChip').addEventListener('click', () => openSettings(!hasLive()));
+$('truckChip').addEventListener('click', () => { setPanel(false); openSettings(); });
 document.querySelectorAll('.presets button').forEach((b) => b.addEventListener('click', () => fillForm({ ...cfg, ...PRESETS[b.dataset.p] })));
 $('testKey').addEventListener('click', async () => {
   const key = $('ttKey').value.trim(), st = $('keyStatus');
@@ -1710,6 +1794,101 @@ $('clearTiles').addEventListener('click', async () => {
 addEventListener('offline', () => toast('Geen internet. Opgeslagen kaarten blijven werken; een nieuwe route berekenen kan pas weer met internet.', 6000));
 addEventListener('online', () => toast('Weer verbonden met internet.'));
 
+/* ---------- Flitsers (vaste flitsers uit OpenStreetMap) ---------- */
+// In deze landen is een flitserwaarschuwing tijdens het rijden verboden.
+const CAM_BANNED = { DE: 'Duitsland', FR: 'Frankrijk', CH: 'Zwitserland' };
+const CAM = { list: [], markers: [], onRoute: [], loadedFor: null, viewBox: null };
+const CAM_SVG = '<svg viewBox="0 0 24 24"><rect x="3" y="7" width="14" height="10" rx="2" fill="#1c232c"/><path d="M17 10l4-2v8l-4-2z" fill="#1c232c"/><circle cx="10" cy="12" r="3" fill="#f5a400"/></svg>';
+function renderCams() {
+  $('camBtn').classList.toggle('on', !!cfg.cams);
+}
+function clearCams() { CAM.markers.forEach((m) => m.remove()); CAM.markers = []; CAM.list = []; CAM.onRoute = []; CAM.loadedFor = null; CAM.viewBox = null; $('camBanner').hidden = true; }
+async function loadCams() {
+  if (!cfg.cams) return;
+  let area, key;
+  if (state.route) {
+    const rt = state.route, step = Math.max(1500, rt.total / 150), pts = [];
+    let next = 0;
+    rt.coords.forEach((c, i) => { if (rt.cum[i] >= next) { pts.push(c); next += step; } });
+    pts.push(rt.coords[rt.coords.length - 1]);
+    area = `(around:${Math.round(step * 0.6 + 50)},${pts.map((c) => `${c[1].toFixed(5)},${c[0].toFixed(5)}`).join(',')})`;
+    key = `route:${rt.total.toFixed(0)}:${rt.coords[0].join()}`;
+  } else {
+    if (map.getZoom() < 10) return;
+    const b = map.getBounds();
+    if (CAM.viewBox && b.getWest() >= CAM.viewBox[0] && b.getSouth() >= CAM.viewBox[1] && b.getEast() <= CAM.viewBox[2] && b.getNorth() <= CAM.viewBox[3]) return;
+    const c = b.getCenter(), hw = (b.getEast() - b.getWest()), hh = (b.getNorth() - b.getSouth());
+    CAM.viewBox = [c.lng - hw, c.lat - hh, c.lng + hw, c.lat + hh];
+    area = `(${CAM.viewBox[1].toFixed(4)},${CAM.viewBox[0].toFixed(4)},${CAM.viewBox[3].toFixed(4)},${CAM.viewBox[2].toFixed(4)})`;
+    key = `view:${CAM.viewBox.join()}`;
+  }
+  if (CAM.loadedFor === key) return;
+  CAM.loadedFor = key;
+  const q = `[out:json][timeout:25];(node["highway"="speed_camera"]${area};node["enforcement"="maxspeed"]${area};);out tags 2000;`;
+  try {
+    const r = await fetch(API.overpass, { method: 'POST', body: new URLSearchParams({ data: q }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    if (!cfg.cams) return;
+    CAM.list = (j.elements || []).filter((e) => e.lat != null).map((e) => ({
+      lon: e.lon, lat: e.lat, max: parseInt(e.tags?.maxspeed, 10) || null,
+      dir: parseFloat(e.tags?.direction ?? e.tags?.['camera:direction']), kind: e.tags?.['speed_camera'] || '' }));
+    drawCams(); matchCamsToRoute();
+  } catch { CAM.loadedFor = null; }
+}
+function drawCams() {
+  CAM.markers.forEach((m) => m.remove());
+  CAM.markers = CAM.list.slice(0, 400).map((c) => {
+    const el = document.createElement('div'); el.className = 'cammark'; el.innerHTML = CAM_SVG;
+    el.setAttribute('aria-label', `Flitser${c.max ? `, maximaal ${c.max}` : ''}`);
+    return new maplibregl.Marker({ element: el }).setLngLat([c.lon, c.lat]).addTo(map);
+  });
+}
+// Welke flitsers staan langs de route, en in onze rijrichting?
+function matchCamsToRoute() {
+  const rt = state.route; CAM.onRoute = [];
+  if (!rt) return;
+  for (const c of CAM.list) {
+    const P = [c.lon, c.lat];
+    let best = { d: Infinity, i: 0, t: 0 };
+    for (let i = 0; i < rt.coords.length - 1; i++) {
+      const a = rt.coords[i];
+      if (Math.abs(a[1] - c.lat) > 0.05 || Math.abs(a[0] - c.lon) > 0.08) continue;
+      const pr = project(P, a, rt.coords[i + 1]); if (pr.d < best.d) best = { d: pr.d, i, t: pr.t };
+    }
+    if (best.d > 25) continue;
+    if (Number.isFinite(c.dir)) {
+      const brg = bearing(rt.coords[best.i], rt.coords[best.i + 1]);
+      const diff = Math.abs(((c.dir - brg) % 360 + 540) % 360 - 180);
+      if (diff > 70 && diff < 290) continue; // flitser voor de andere rijrichting
+    }
+    CAM.onRoute.push({ ...c, along: rt.cum[best.i] + (rt.cum[best.i + 1] - rt.cum[best.i]) * best.t });
+  }
+  CAM.onRoute.sort((a, b) => a.along - b.along);
+}
+function camAhead(along) {
+  const b = $('camBanner');
+  if (!cfg.cams || !CAM.onRoute.length) { b.hidden = true; return; }
+  const cc = countryAt(state.pos.lon, state.pos.lat, null);
+  if (CAM_BANNED[cc]) {
+    b.hidden = true;
+    if (!state.announced.has(`camban:${cc}`)) { state.announced.add(`camban:${cc}`); toast(`Flitsermeldingen staan uit: in ${CAM_BANNED[cc]} zijn ze tijdens het rijden verboden.`, 6000); }
+    return;
+  }
+  const next = CAM.onRoute.find((c) => c.along > along - 20);
+  const d = next ? next.along - along : Infinity;
+  if (!next || d > 1500) { b.hidden = true; return; }
+  b.textContent = `Flitser ${d > 0 ? `over ${fmtDist(d)}` : 'nu'}${next.max ? ` · max ${next.max}` : ''}`;
+  b.hidden = false;
+  const key = `cam:${next.lon.toFixed(5)},${next.lat.toFixed(5)}`;
+  const warnAt = Math.min(800, Math.max(250, (state.pos.speed ?? 15) * 15));
+  if (d > 0 && d <= warnAt && !state.announced.has(key)) {
+    state.announced.add(key);
+    speak(`Flitser over ${spokenDist(d)}${next.max ? `. Maximaal ${next.max}` : ''}.`);
+  }
+}
+map.on('moveend', () => { if (cfg.cams && !state.route) loadCams(); });
+
 /* ---------- Onderpaneel in- en uitklappen ---------- */
 function setSheetMin(on) {
   document.body.classList.toggle('sheet-min', on);
@@ -1755,7 +1934,7 @@ function syncSheetHeight() {
   const free = innerHeight - h - top.getBoundingClientRect().bottom;
   const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
   const nav = document.body.classList.contains('navigating');
-  const tooLow = free < (5 * 62 + 30) * z;
+  const tooLow = free < (2 * 62 + 30) * z;
   // Plannen: knoppen naast elkaar, of even weg als ook dat niet past. Navigeren: onder elkaar, alleen spraak en positie.
   $('fabs').classList.toggle('row', !nav && tooLow);
   $('fabs').classList.toggle('gone', !nav && free < 78 * z);
@@ -1763,7 +1942,7 @@ function syncSheetHeight() {
 }
 if ('ResizeObserver' in window) new ResizeObserver(syncSheetHeight).observe($('sheet'));
 new MutationObserver(syncSheetHeight).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
-renderChips(); renderVoice(); showSheet('none'); setGps('zoeken'); applyLook();
+renderChips(); renderVoice(); renderCams(); showSheet('none'); setGps('zoeken'); applyLook();
 startGps();
 if (DEMO) toast(`Demomodus: GPS wordt gesimuleerd vanaf Utrecht${DEMO_SPEEDUP > 1 ? ` (${DEMO_SPEEDUP}x sneller)` : ''}.`, 5000);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
