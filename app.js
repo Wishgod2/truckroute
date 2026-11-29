@@ -39,7 +39,16 @@ const TOLL_DEFAULTS = { NL: 0.19, BE: 0.20, DE: 0.35, FR: 0.25, LU: 0, AT: 0.45,
   IT: 0.20, ES: 0.15, PT: 0.20, HU: 0.30, SK: 0.25, SI: 0.30, GB: 0, SE: 0, NO: 0 };
 const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de rest op snelwegen
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
-  fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS } };
+  fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
+  theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard' };
+const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
+  groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
+const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
+const FONTS = {
+  standaard: ['"Barlow", -apple-system, system-ui, sans-serif', '"Barlow Condensed", "Arial Narrow", -apple-system, system-ui, sans-serif'],
+  iphone: ['-apple-system, system-ui, sans-serif', '-apple-system, system-ui, sans-serif'],
+  leesbaar: ['"Atkinson Hyperlegible", -apple-system, system-ui, sans-serif', '"Atkinson Hyperlegible", -apple-system, system-ui, sans-serif'],
+};
 function loadCfg() {
   try {
     const saved = JSON.parse(localStorage.getItem('truckroute.cfg') || '{}');
@@ -177,12 +186,21 @@ function laneSvg(dir) {
 }
 
 /* ---------- Kaart ---------- */
-const prefersDark = matchMedia('(prefers-color-scheme: dark)').matches;
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+const isDark = () => (cfg.theme === 'dark' ? true : cfg.theme === 'light' ? false : darkQuery.matches);
 const map = new maplibregl.Map({
   container: 'map', style: API.styleDay, center: [5.29, 52.13], zoom: 7,
   attributionControl: { compact: true }, maxPitch: 70,
 });
-if (prefersDark) fetch(API.styleNight).then((r) => { if (r.ok) map.setStyle(API.styleNight); }).catch(() => {});
+let mapStyle = API.styleDay, nightOk = null;
+async function applyMapStyle() {
+  let want = isDark() ? API.styleNight : API.styleDay;
+  if (want === API.styleNight && nightOk === null) {
+    try { nightOk = (await fetch(API.styleNight)).ok; } catch { nightOk = false; }
+  }
+  if (want === API.styleNight && !nightOk) want = API.styleDay;
+  if (want !== mapStyle) { mapStyle = want; map.setStyle(want); }
+}
 map.on('style.load', () => { add3dBuildings(); addRouteLayers(); applyTrafficLayer(); });
 
 function add3dBuildings() {
@@ -192,7 +210,7 @@ function add3dBuildings() {
   if (!src) return;
   try {
     map.addLayer({ id: 'tr-3d', type: 'fill-extrusion', source: src, 'source-layer': 'building', minzoom: 15,
-      paint: { 'fill-extrusion-color': prefersDark ? '#2a313a' : '#d9d6cf',
+      paint: { 'fill-extrusion-color': isDark() ? '#2a313a' : '#d9d6cf',
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 8],
         'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.75 } });
   } catch { /* kaartstijl zonder gebouwen */ }
@@ -234,11 +252,11 @@ function applyTrafficLayer() {
   $('trafficBtn').classList.toggle('on', hasLive() && cfg.trafficLayer);
   if (!hasLive() || !cfg.trafficLayer) return;
   const k = encodeURIComponent(cfg.ttKey);
-  const flowStyle = prefersDark ? 'relative0-dark' : 'relative0';
+  const flowStyle = isDark() ? 'relative0-dark' : 'relative0';
   map.addSource('tt-flow', { type: 'raster', tileSize: 256, attribution: '© TomTom verkeer',
     tiles: [`${API.tomtom}/traffic/map/4/tile/flow/${flowStyle}/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
   map.addSource('tt-inc', { type: 'raster', tileSize: 256,
-    tiles: [`${API.tomtom}/traffic/map/4/tile/incidents/${prefersDark ? 's3' : 's3'}/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
+    tiles: [`${API.tomtom}/traffic/map/4/tile/incidents/s3/{z}/{x}/{y}.png?key=${k}&tileSize=256`] });
   const before = map.getLayer('route-casing') ? 'route-casing' : undefined;
   map.addLayer({ id: 'tt-flow', type: 'raster', source: 'tt-flow', paint: { 'raster-opacity': 0.9 } }, before);
   map.addLayer({ id: 'tt-inc', type: 'raster', source: 'tt-inc', minzoom: 9 }, before);
@@ -951,6 +969,7 @@ async function startNav() {
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
   native({ type: 'nav', on: true });
+  setTimeout(syncSheetHeight, 50);
   document.body.classList.add('navigating');
   showSheet('nav');
   $('navBar').hidden = false; $('speedCluster').hidden = false;
@@ -975,6 +994,7 @@ async function startNav() {
 function stopNav(clear = false) {
   state.navigating = false; state.viaPending = false;
   native({ type: 'nav', on: false });
+  setTimeout(syncSheetHeight, 50);
   document.body.classList.remove('navigating');
   $('navBar').hidden = true; $('speedCluster').hidden = true;
   stopDemo(); clearInterval(state.liveTimer);
@@ -1122,6 +1142,38 @@ $('voiceBtn').addEventListener('click', () => {
 });
 
 /* ---------- Instellingen-venster ---------- */
+/* ---------- Weergave ---------- */
+function applyLook(v = cfg) {
+  $('settings').querySelector('.dlg-title')?.classList.toggle('tight', (SIZES[v.textSize] || 1) > 1.1);
+  const root = document.documentElement;
+  if (v.theme === 'auto') delete root.dataset.theme; else root.dataset.theme = v.theme;
+  const [acc, accFg] = ACCENTS[v.accent] || ACCENTS.geel;
+  root.style.setProperty('--accent', acc); root.style.setProperty('--accent-fg', accFg);
+  root.style.setProperty('--ui-zoom', SIZES[v.textSize] || 1);
+  const [f, d] = FONTS[v.font] || FONTS.standaard;
+  root.style.setProperty('--font', f); root.style.setProperty('--display', d);
+  const dark = v.theme === 'dark' || (v.theme === 'auto' && darkQuery.matches);
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#0a0d11' : '#11151b');
+  const prev = cfg.theme; cfg.theme = v.theme; applyMapStyle(); cfg.theme = prev;
+  syncSheetHeight?.();
+}
+darkQuery.addEventListener?.('change', () => { if (cfg.theme === 'auto') applyLook(); });
+function buildAccentSeg() {
+  const box = $('accentSeg'); if (box.childElementCount) return;
+  for (const [name, [c]] of Object.entries(ACCENTS)) {
+    const l = document.createElement('label');
+    const i = document.createElement('input'); i.type = 'radio'; i.name = 'accent'; i.value = name;
+    const sp = document.createElement('span');
+    const sw = document.createElement('i'); sw.className = 'sw'; sw.style.setProperty('--c', c);
+    sp.append(sw, name.charAt(0).toUpperCase() + name.slice(1));
+    l.append(i, sp); box.append(l);
+  }
+}
+const LOOK_KEYS = ['theme', 'accent', 'textSize', 'font'];
+const lookFromForm = () => Object.fromEntries(LOOK_KEYS.map((k) => [k, document.querySelector(`input[name="${k}"]:checked`)?.value || cfg[k]]));
+// Direct laten zien wat je kiest; pas bij Opslaan bewaren.
+$('settings').addEventListener('change', (e) => { if (LOOK_KEYS.includes(e.target.name)) applyLook(lookFromForm()); });
+
 const FIELDS = ['h', 'w', 'l', 'wt', 'ax'];
 function renderChips() {
   $('truckChip').textContent = `${nl(cfg.h, 2)} m · ${nl(cfg.wt)} t · ${nl(cfg.l)} m${cfg.hz ? ' · ADR' : ''}`;
@@ -1142,7 +1194,8 @@ function buildTollInputs() {
   }
 }
 function fillForm(v) {
-  buildTollInputs();
+  buildTollInputs(); buildAccentSeg();
+  for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
   $('fuelUse').value = v.fuelUse; $('fuelPrice').value = v.fuelPrice;
   for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = v.tollRates?.[c] ?? TOLL_DEFAULTS[c];
   FIELDS.forEach((k) => { $(k).value = v[k]; });
@@ -1171,7 +1224,8 @@ $('testKey').addEventListener('click', async () => {
   } catch { st.textContent = 'Geen verbinding met TomTom.'; st.className = 'keystatus bad'; }
 });
 $('settings').addEventListener('close', () => {
-  if ($('settings').returnValue !== 'ok') return;
+  if ($('settings').returnValue !== 'ok') { applyLook(cfg); return; } // niet opgeslagen: weergave terugzetten
+  Object.assign(cfg, lookFromForm());
   FIELDS.forEach((k) => { const v = parseFloat(String($(k).value).replace(',', '.')); if (!Number.isNaN(v) && v > 0) cfg[k] = v; });
   cfg.hz = $('hz').checked; cfg.toll = $('toll').checked; cfg.ferry = $('ferry').checked;
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
@@ -1201,11 +1255,17 @@ function syncSheetHeight() {
   // Te weinig ruimte boven het paneel? Zet de knoppen naast elkaar.
   const top = document.body.classList.contains('navigating') ? $('navBar') : $('planBar');
   const free = innerHeight - h - top.getBoundingClientRect().bottom;
-  $('fabs').classList.toggle('row', free < 4 * 62 + 30);
+  const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
+  const nav = document.body.classList.contains('navigating');
+  const tooLow = free < (4 * 62 + 30) * z;
+  // Plannen: knoppen naast elkaar, of even weg als ook dat niet past. Navigeren: onder elkaar, alleen spraak en positie.
+  $('fabs').classList.toggle('row', !nav && tooLow);
+  $('fabs').classList.toggle('gone', !nav && free < 78 * z);
+  $('fabs').classList.toggle('compact', nav && tooLow);
 }
 if ('ResizeObserver' in window) new ResizeObserver(syncSheetHeight).observe($('sheet'));
 new MutationObserver(syncSheetHeight).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
-renderChips(); renderVoice(); showSheet('none'); setGps('zoeken');
+renderChips(); renderVoice(); showSheet('none'); setGps('zoeken'); applyLook();
 startGps();
 if (DEMO) toast(`Demomodus: GPS wordt gesimuleerd vanaf Utrecht${DEMO_SPEEDUP > 1 ? ` (${DEMO_SPEEDUP}x sneller)` : ''}.`, 5000);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

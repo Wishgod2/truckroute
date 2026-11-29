@@ -13,9 +13,9 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -123,7 +123,7 @@
       <button value="cancel" class="dlg-close" aria-label="Sluiten zonder opslaan">
         <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
       </button>
-      <h2>Instellingen</h2>
+      <h2 class="dlg-title">Instellingen</h2>
       <button value="ok" class="dlg-save">Opslaan</button>
     </div>
     <h3 class="first">Mijn vrachtwagen</h3>
@@ -166,6 +166,29 @@
       <p>De sleutel blijft alleen op deze iPhone bewaard.</p>
     </details>
 
+    <h3 id="lookSection">Weergave</h3>
+    <div class="sublabel">Thema</div>
+    <div class="seg" role="radiogroup" aria-label="Thema">
+      <label><input type="radio" name="theme" value="auto"><span>Automatisch</span></label>
+      <label><input type="radio" name="theme" value="light"><span>Licht</span></label>
+      <label><input type="radio" name="theme" value="dark"><span>Donker</span></label>
+    </div>
+    <div class="sublabel">Accentkleur</div>
+    <div class="seg" id="accentSeg" role="radiogroup" aria-label="Accentkleur"></div>
+    <div class="sublabel">Tekstgrootte</div>
+    <div class="seg" role="radiogroup" aria-label="Tekstgrootte">
+      <label><input type="radio" name="textSize" value="klein"><span style="font-size:13px">Klein</span></label>
+      <label><input type="radio" name="textSize" value="normaal"><span>Normaal</span></label>
+      <label><input type="radio" name="textSize" value="groot"><span style="font-size:17px">Groot</span></label>
+      <label><input type="radio" name="textSize" value="xl"><span style="font-size:19px">Extra groot</span></label>
+    </div>
+    <div class="sublabel">Lettertype</div>
+    <div class="seg" role="radiogroup" aria-label="Lettertype">
+      <label><input type="radio" name="font" value="standaard"><span style="font-family:'Barlow Condensed',sans-serif">Standaard</span></label>
+      <label><input type="radio" name="font" value="iphone"><span style="font-family:-apple-system,system-ui,sans-serif">iPhone</span></label>
+      <label><input type="radio" name="font" value="leesbaar"><span style="font-family:'Atkinson Hyperlegible',sans-serif">Extra leesbaar</span></label>
+    </div>
+
     <h3 id="costSection">Kosten</h3>
     <p class="hint">Voor de schatting van brandstof en tol per route.</p>
     <div class="grid">
@@ -191,6 +214,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
