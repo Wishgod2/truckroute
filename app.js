@@ -272,6 +272,8 @@ const map = new maplibregl.Map({
   style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ece7' } }] },
   attributionControl: { compact: true }, maxPitch: 70,
 });
+// Bronvermelding standaard ingeklapt (tik op de i om hem te zien).
+map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
 let mapStyle = null;
 async function applyMapStyle() {
   const want = isDark() ? API.styleNight : API.styleDay;
