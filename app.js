@@ -1154,6 +1154,8 @@ function openSettings(focusKey = false) {
   if (focusKey) { $('settings').querySelector('details').open = true; $('ttKey').scrollIntoView({ block: 'center' }); }
 }
 $('settingsBtn').addEventListener('click', () => openSettings());
+// Tik naast het menu = sluiten zonder opslaan.
+$('settings').addEventListener('click', (e) => { if (e.target === $('settings')) $('settings').close('cancel'); });
 $('truckChip').addEventListener('click', () => openSettings());
 $('trafficChip').addEventListener('click', () => openSettings(!hasLive()));
 document.querySelectorAll('.presets button').forEach((b) => b.addEventListener('click', () => fillForm({ ...cfg, ...PRESETS[b.dataset.p] })));

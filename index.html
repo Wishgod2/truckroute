@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -119,7 +119,14 @@
 <!-- Instellingen -->
 <dialog id="settings">
   <form method="dialog" id="settingsForm">
-    <h2>Mijn vrachtwagen</h2>
+    <div class="dlg-head">
+      <button value="cancel" class="dlg-close" aria-label="Sluiten zonder opslaan">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+      </button>
+      <h2>Instellingen</h2>
+      <button value="ok" class="dlg-save">Opslaan</button>
+    </div>
+    <h3 class="first">Mijn vrachtwagen</h3>
     <p class="hint">De route vermijdt wegen, bruggen en tunnels die niet passen bij deze maten.</p>
     <div class="presets">
       <button type="button" data-p="trekker">Trekker-oplegger</button>
@@ -184,6 +191,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>
