@@ -337,3 +337,9 @@ body.navigating .me::before { display: none; }
 .pop button { margin-top: 8px; width: 100%; min-height: 42px; border: 0; border-radius: 10px; background: var(--accent); color: var(--accent-fg); font: 700 16px var(--display); text-transform: uppercase; }
 .maplibregl-ctrl-attrib { font-size: 10px; }
 @media (prefers-reduced-motion: reduce) { *, *::before { transition: none !important; animation: none !important; } }
+
+/* Bronvermelding: alleen een i-knopje, tenzij je erop tikt */
+body:not(.attrib-open) .maplibregl-ctrl-attrib-inner { display: none !important; }
+body:not(.attrib-open) .maplibregl-ctrl-attrib.maplibregl-compact { padding: 0; min-height: 24px; min-width: 24px; background: rgba(255, 255, 255, .7); }
+.maplibregl-ctrl-bottom-left { margin-bottom: calc(var(--sheet-h, 0px) + var(--sb)); }
+body.attrib-open .maplibregl-ctrl-attrib { max-width: calc(100vw - 90px); }

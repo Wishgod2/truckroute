@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -223,6 +223,13 @@
       <label><input type="radio" name="font" value="leesbaar"><span style="font-family:'Atkinson Hyperlegible',sans-serif">Extra leesbaar</span></label>
     </div>
 
+    <h3 id="camSection">Flitsers</h3>
+    <p class="hint">Vaste flitsers uit OpenStreetMap, met een gesproken melding tijdens het navigeren. Aan- en uitzetten doe je via Kaartopties.</p>
+    <div class="checks">
+      <label><input id="camsAbroad" type="checkbox"> Ook melden in Duitsland, Frankrijk en Zwitserland</label>
+    </div>
+    <p class="hint warn">In deze landen is een flitserwaarschuwing tijdens het rijden verboden voor de bestuurder. In Duitsland is de boete € 75 en een punt in Flensburg; in Frankrijk en Zwitserland zijn de straffen hoger. Je zet dit op eigen risico aan.</p>
+
     <h3 id="offlineSection">Offline kaarten</h3>
     <p class="hint">Sla de kaart op je telefoon op voor plekken zonder bereik. Kaarten die je al bekeken hebt, worden ook bewaard. Een nieuwe route berekenen kan alleen met internet.</p>
     <div class="offline-btns">
@@ -284,6 +291,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>

@@ -41,7 +41,7 @@ const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de res
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
   theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
-  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true };
+  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true, camsAbroad: false };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -270,10 +270,14 @@ async function offlineStyle(url) {
 const map = new maplibregl.Map({
   container: 'map', center: [5.29, 52.13], zoom: 7,
   style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ece7' } }] },
-  attributionControl: { compact: true }, maxPitch: 70,
+  attributionControl: false, maxPitch: 70,
 });
-// Bronvermelding standaard ingeklapt (tik op de i om hem te zien).
-map.once('load', () => document.querySelector('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'));
+map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
+// Bronvermelding ingeklapt tot een i-knopje; alleen open als je er zelf op tikt.
+document.addEventListener('click', (e) => {
+  if (e.target.closest?.('.maplibregl-ctrl-attrib-button')) document.body.classList.toggle('attrib-open');
+  else if (!e.target.closest?.('.maplibregl-ctrl-attrib')) document.body.classList.remove('attrib-open');
+});
 let mapStyle = null;
 async function applyMapStyle() {
   const want = isDark() ? API.styleNight : API.styleDay;
@@ -1700,6 +1704,7 @@ function buildTollInputs() {
 function fillForm(v) {
   buildTollInputs(); buildAccentSeg();
   $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
+  $('camsAbroad').checked = !!v.camsAbroad;
   $('axles').value = v.axles; $('maxSpeed').value = v.maxSpeed; $('emission').value = v.emission; $('adrTunnel').value = v.adrTunnel || '';
   $('adrRow').hidden = !v.hz;
   for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
@@ -1734,6 +1739,7 @@ $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') { applyLook(cfg); return; } // niet opgeslagen: weergave terugzetten
   Object.assign(cfg, lookFromForm());
   cfg.autoOffline = $('autoOffline').checked;
+  cfg.camsAbroad = $('camsAbroad').checked;
   { const a = parseInt($('axles').value, 10); if (a >= 2 && a <= 9) cfg.axles = a; }
   { const m = parseInt($('maxSpeed').value, 10); if (m >= 40 && m <= 130) cfg.maxSpeed = m; }
   cfg.emission = $('emission').value; cfg.adrTunnel = $('adrTunnel').value;
@@ -1927,10 +1933,14 @@ function camAhead(along) {
   const b = $('camBanner');
   if (!cfg.cams || !CAM.onRoute.length) { b.hidden = true; return; }
   const cc = countryAt(state.pos.lon, state.pos.lat, null);
-  if (CAM_BANNED[cc]) {
+  if (CAM_BANNED[cc] && !cfg.camsAbroad) {
     b.hidden = true;
-    if (!state.announced.has(`camban:${cc}`)) { state.announced.add(`camban:${cc}`); toast(`Flitsermeldingen staan uit: in ${CAM_BANNED[cc]} zijn ze tijdens het rijden verboden.`, 6000); }
+    if (!state.announced.has(`camban:${cc}`)) { state.announced.add(`camban:${cc}`); toast(`Flitsermeldingen staan uit: in ${CAM_BANNED[cc]} zijn ze tijdens het rijden verboden. Aanzetten kan bij Alle instellingen › Flitsers.`, 7000); }
     return;
+  }
+  if (CAM_BANNED[cc] && !state.announced.has(`camwarn:${cc}`)) {
+    state.announced.add(`camwarn:${cc}`);
+    toast(`Let op: flitsermeldingen zijn in ${CAM_BANNED[cc]} verboden voor de bestuurder.`, 6000);
   }
   const next = CAM.onRoute.find((c) => c.along > along - 20);
   const d = next ? next.along - along : Infinity;
