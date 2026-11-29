@@ -8,7 +8,13 @@ const API = {
   tomtom: 'https://api.tomtom.com',
   geocode: 'https://photon.komoot.io/api/',
   reverse: 'https://photon.komoot.io/reverse',
-  overpass: 'https://overpass-api.de/api/interpreter',
+  overpass: [
+    'https://overpass-api.de/api/interpreter',
+    'https://overpass.kumi.systems/api/interpreter',
+    'https://overpass.private.coffee/api/interpreter',
+    'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  ],
+  pdok: 'https://api.pdok.nl/bzk/locatieserver/search/v3_1',
   styleDay: 'https://tiles.openfreemap.org/styles/liberty',
   styleNight: 'https://tiles.openfreemap.org/styles/dark',
 };
@@ -21,6 +27,24 @@ const AUTO_START = params.has('autostart');
 let autoDone = false;
 const LIVE_CHECK_MS = 120000;                         // elke 2 minuten verkeer opnieuw bekijken
 const $ = (id) => document.getElementById(id);
+// Overpass (parkings, flitsers): bij drukte of storing de volgende server proberen.
+let overpassIdx = 0;
+async function overpass(q) {
+  let lastErr = new Error('geen server');
+  for (let k = 0; k < API.overpass.length; k++) {
+    const i = (overpassIdx + k) % API.overpass.length;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const r = await fetch(API.overpass[i], { method: 'POST', body: new URLSearchParams({ data: q }), signal: ctrl.signal });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      overpassIdx = i; // deze werkte: volgende keer hier beginnen
+      return j;
+    } catch (e) { lastErr = e; } finally { clearTimeout(timer); }
+  }
+  throw lastErr;
+}
 // In de iPhone-app (TruckRoute.ipa) praten we met de app zelf voor GPS en spraak.
 const NATIVE = !!window.webkit?.messageHandlers?.truckroute;
 const native = (msg) => { try { window.webkit.messageHandlers.truckroute.postMessage(msg); } catch { /* geen app */ } };
@@ -41,7 +65,8 @@ const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de res
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
   theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
-  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true, camsAbroad: false };
+  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true, camsAbroad: false,
+  loaded: true, emptyWt: 15, emptyAx: 8, driveTimer: true };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -60,6 +85,9 @@ function loadCfg() {
 function saveCfg() { try { localStorage.setItem('truckroute.cfg', JSON.stringify(cfg)); } catch { /* geen opslag */ } }
 let cfg = loadCfg();
 const hasLive = () => !!cfg.ttKey;
+// Gewicht waarmee gerekend wordt: geladen of leeg.
+const effWt = () => (cfg.loaded ? cfg.wt : Math.min(cfg.wt, cfg.emptyWt || cfg.wt));
+const effAx = () => (cfg.loaded ? cfg.ax : Math.min(cfg.ax, cfg.emptyAx || cfg.ax));
 
 const state = {
   pos: null,            // {lon, lat, heading, speed, acc}
@@ -592,6 +620,7 @@ function setGps(status, acc) {
 function onPosition(p) {
   const first = !state.pos;
   state.pos = p;
+  driveTick(p);
   setGps('ok', p.acc ?? 0);
   updateMe();
   if (first && !state.route) { map.jumpTo({ center: pt(p), zoom: 15 }); }
@@ -644,16 +673,41 @@ function bindSearch(inp, field) {
 }
 bindSearch($('fromInput'), 'from');
 bindSearch($('toInput'), 'to');
+// Nederlandse adressen via PDOK (BAG, overheid); bedrijfsnamen en buitenland via Photon.
+const PC_RE = /^\s*(\d{4})\s*([a-zA-Z]{2})\s*(\d+)\s*([a-zA-Z]?)\s*$/;
+async function pdokSearch(q, signal) {
+  const m = q.match(PC_RE);
+  const fl = 'weergavenaam,type,centroide_ll';
+  const url = m
+    ? `${API.pdok}/free?q=${encodeURIComponent(`postcode:${m[1]}${m[2].toUpperCase()} AND huisnummer:${m[3]}`)}&fq=type:adres&rows=5&fl=${fl}`
+    : `${API.pdok}/free?q=${encodeURIComponent(q)}&fq=${encodeURIComponent('type:(adres OR weg OR woonplaats OR postcode)')}&rows=6&fl=${fl}`;
+  const j = await (await fetch(url, { signal })).json();
+  return (j.response?.docs || []).map((d) => {
+    const mm = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(d.centroide_ll || '');
+    if (!mm) return null;
+    const [title, ...rest] = (d.weergavenaam || '').split(', ');
+    return { lon: +mm[1], lat: +mm[2], title, sub: rest.join(', '), src: 'pdok' };
+  }).filter(Boolean);
+}
+async function photonSearch(q, signal) {
+  const c = state.pos ? pt(state.pos) : map.getCenter().toArray();
+  const j = await (await fetch(`${API.geocode}?q=${encodeURIComponent(q)}&limit=6&lat=${c[1]}&lon=${c[0]}`, { signal })).json();
+  return (j.features || []).map((f) => ({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ...placeLabel(f.properties || {}), src: 'photon' }));
+}
 async function search(q) {
   searchAbort?.abort();
   searchAbort = new AbortController();
-  const c = state.pos ? pt(state.pos) : map.getCenter().toArray();
-  try {
-    const r = await fetch(`${API.geocode}?q=${encodeURIComponent(q)}&limit=7&lat=${c[1]}&lon=${c[0]}`, { signal: searchAbort.signal });
-    renderResults((await r.json()).features || []);
-  } catch (err) {
-    if (err.name !== 'AbortError') toast('Zoeken lukt niet. Controleer je internetverbinding.');
+  const signal = searchAbort.signal;
+  const [a, b] = await Promise.allSettled([pdokSearch(q, signal), photonSearch(q, signal)]);
+  if (signal.aborted) return;
+  const pd = a.status === 'fulfilled' ? a.value : [];
+  const ph = b.status === 'fulfilled' ? b.value : [];
+  if (!pd.length && !ph.length && a.status === 'rejected' && b.status === 'rejected') {
+    toast('Zoeken lukt niet. Controleer je internetverbinding.'); return;
   }
+  // PDOK eerst; Photon-resultaten die op dezelfde plek liggen, weglaten.
+  const items = [...pd, ...ph.filter((x) => !pd.some((y) => dist([x.lon, x.lat], [y.lon, y.lat]) < 80))].slice(0, 9);
+  renderResults(items);
 }
 function placeLabel(pr) {
   const street = [pr.street, pr.housenumber].filter(Boolean).join(' ');
@@ -661,20 +715,20 @@ function placeLabel(pr) {
   const sub = [pr.name && street ? street : '', [pr.postcode, pr.city].filter(Boolean).join(' '), pr.country].filter(Boolean).join(', ');
   return { title, sub };
 }
-function renderResults(features) {
+function renderResults(items) {
   const ul = $('results');
   ul.replaceChildren();
-  if (!features.length) {
-    const li = document.createElement('li'); li.textContent = 'Niets gevonden. Probeer een plaatsnaam of adres.'; ul.append(li);
+  if (!items.length) {
+    const li = document.createElement('li'); li.textContent = 'Niets gevonden. Probeer een plaatsnaam, adres of postcode met huisnummer.'; ul.append(li);
   }
-  for (const f of features) {
-    const { title, sub } = placeLabel(f.properties || {});
+  for (const it of items) {
+    const { title, sub } = it;
     const li = document.createElement('li');
     li.tabIndex = 0;
     const b = document.createElement('b'); b.textContent = title;
     const s = document.createElement('small'); s.textContent = sub;
     li.append(b, s);
-    const choose = () => choosePlace({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], name: sub ? `${title}, ${sub}` : title }, title);
+    const choose = () => choosePlace({ lon: it.lon, lat: it.lat, name: sub ? `${title}, ${sub}` : title }, title);
     li.addEventListener('click', choose);
     li.addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(); });
     ul.append(li);
@@ -733,7 +787,15 @@ function showQuickList() {
   const head = (txt) => { const li = document.createElement('li'); li.className = 'head'; li.textContent = txt; ul.append(li); };
   if (favs.length) {
     head('Favorieten');
-    favs.forEach((f) => ul.append(quickItem(f, 'fav', () => { favs = favs.filter((x) => x !== f); store.set('truckroute.favs', favs); renderFavBtn(); showQuickList(); })));
+    favs.forEach((f) => {
+      const li = quickItem(f, 'fav', () => { favs = favs.filter((x) => x !== f); store.set('truckroute.favs', favs); renderFavBtn(); showQuickList(); });
+      const ed = document.createElement('button'); ed.type = 'button'; ed.className = 'mini edit';
+      ed.setAttribute('aria-label', `${f.label} bewerken`);
+      ed.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+      ed.addEventListener('click', (e) => { e.stopPropagation(); $('results').hidden = true; openFavDialog(f, f); });
+      li.insertBefore(ed, li.lastChild);
+      ul.append(li);
+    });
   }
   if (rec.length) {
     head('Recent');
@@ -747,28 +809,85 @@ function renderFavBtn() {
   $('favBtn').setAttribute('aria-pressed', String(on));
   $('favBtn').setAttribute('aria-label', on ? 'Verwijderen uit favorieten' : 'Bewaar als favoriet');
 }
-let favTarget = null;
-function openFavDialog(place) {
-  favTarget = place;
-  $('favName').value = shortName(place.name);
-  $('favAddr').textContent = place.name;
+// favDraft: wat in het venster staat; favEditing: de bestaande favoriet die je bewerkt (of null).
+let favDraft = null, favEditing = null;
+function openFavDialog(place, existing = null, draft = null) {
+  favEditing = existing;
+  favDraft = draft || { label: existing?.label || shortName(place.name), note: existing?.note || '', name: place.name, lon: place.lon, lat: place.lat, oLon: place.lon, oLat: place.lat };
+  $('favTitle').textContent = existing ? 'Favoriet bewerken' : 'Bewaar als favoriet';
+  $('favName').value = favDraft.label;
+  $('favNote').value = favDraft.note;
+  $('favAddr').textContent = favDraft.name + (existing && dist(pt(existing), pt(favDraft)) > 5 ? ' · pin verplaatst' : '');
+  $('favDelete').hidden = !existing;
   $('favDlg').showModal();
-  setTimeout(() => $('favName').select(), 50);
+  if (!draft) setTimeout(() => $('favName').select(), 50);
 }
+function readFavForm() { favDraft.label = $('favName').value.trim() || shortName(favDraft.name); favDraft.note = $('favNote').value.trim(); }
 $('favDlg').addEventListener('close', () => {
-  if ($('favDlg').returnValue !== 'ok' || !favTarget) return;
-  const label = $('favName').value.trim() || shortName(favTarget.name);
-  favs = [{ label, name: favTarget.name, lon: favTarget.lon, lat: favTarget.lat }, ...favs.filter((f) => !samePlace(f, favTarget))];
+  const v = $('favDlg').returnValue;
+  if (v === 'pin' || v !== 'ok' || !favDraft) return;
+  readFavForm();
+  const fav = { label: favDraft.label, note: favDraft.note, name: favDraft.name, lon: favDraft.lon, lat: favDraft.lat };
+  const old = favEditing || favs.find((f) => samePlace(f, favDraft));
+  favs = [fav, ...favs.filter((f) => f !== old)];
   store.set('truckroute.favs', favs);
-  renderFavBtn();
-  toast(`Bewaard als favoriet: ${label}`);
+  // Was dit de huidige bestemming en is de pin verplaatst? Dan de route opnieuw berekenen.
+  const orig = old ? pt(old) : [favDraft.oLon, favDraft.oLat];
+  if (state.dest && dist(pt(state.dest), orig) < 60 && dist(orig, pt(fav)) > 5) {
+    state.dest = { lon: fav.lon, lat: fav.lat, name: fav.name };
+    destMarker.setLngLat(pt(state.dest));
+    if (!state.navigating) planRoute(); else { state.lastReroute = 0; reroute('poi'); }
+  }
+  renderFavBtn(); renderDestNote();
+  toast(`Bewaard als favoriet: ${fav.label}`);
+});
+$('favDelete').addEventListener('click', () => {
+  if (!favEditing) return;
+  favs = favs.filter((f) => f !== favEditing);
+  store.set('truckroute.favs', favs);
+  toast(`Verwijderd uit favorieten: ${favEditing.label}`);
+  favDraft = null; favEditing = null;
+  $('favDlg').close('cancel');
+  renderFavBtn(); renderDestNote();
 });
 $('favBtn').addEventListener('click', () => {
   if (!state.dest) return;
   const f = findFav(state.dest);
-  if (f) { favs = favs.filter((x) => x !== f); store.set('truckroute.favs', favs); renderFavBtn(); toast(`Verwijderd uit favorieten: ${f.label}`); }
-  else openFavDialog(state.dest);
+  openFavDialog(f || state.dest, f || null);
 });
+
+/* Pin verplaatsen naar de inrit of silo */
+let pinMarker = null, pinSatWas = false;
+$('favMovePin').addEventListener('click', () => {
+  readFavForm();
+  $('favDlg').close('pin');
+  pinSatWas = !!cfg.satellite;
+  if (!cfg.satellite) setSatellite(true);
+  document.body.classList.add('pin-mode');
+  $('pinBar').hidden = false;
+  const el = document.createElement('div'); el.className = 'pin-drag';
+  pinMarker = new maplibregl.Marker({ color: '#e5412f', draggable: true }).setLngLat(pt(favDraft)).addTo(map);
+  setFollow(false);
+  map.flyTo({ center: pt(favDraft), zoom: 18.5, pitch: 0, bearing: 0, duration: 900 });
+});
+function endPinMode(apply) {
+  if (apply && pinMarker) { const ll = pinMarker.getLngLat(); favDraft.lon = ll.lng; favDraft.lat = ll.lat; }
+  pinMarker?.remove(); pinMarker = null;
+  document.body.classList.remove('pin-mode');
+  $('pinBar').hidden = true;
+  if (!pinSatWas) setSatellite(false);
+  openFavDialog(favDraft, favEditing, favDraft);
+}
+$('pinDone').addEventListener('click', () => endPinMode(true));
+$('pinCancel').addEventListener('click', () => endPinMode(false));
+
+/* Notitie van de bestemming tonen */
+function renderDestNote() {
+  const f = state.dest && findFav(state.dest);
+  const box = $('destNote');
+  box.hidden = !f?.note;
+  if (f?.note) box.textContent = `Notitie: ${f.note}`;
+}
 
 function setFrom(place) {
   state.from = place;
@@ -887,7 +1006,7 @@ function addStopPlace(place) {
 async function travelMatrix(points) {
   const locs = points.map((p) => ({ lat: p[1], lon: p[0] }));
   const body = { sources: locs, targets: locs, costing: 'truck',
-    costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: cfg.wt, axle_load: cfg.ax,
+    costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: effWt(), axle_load: effAx(),
       top_speed: Math.round(cfg.maxSpeed || 90), axle_count: Math.round(cfg.axles || 5),
       hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } } };
   const r = await fetch(`${API.valhalla.replace(/\/route$/, '')}/sources_to_targets?json=${encodeURIComponent(JSON.stringify(body))}`);
@@ -972,11 +1091,18 @@ async function pickPoint(lon, lat) {
   $('toInput').value = dest.name;
   setDest(dest);
   try {
-    const f = (await (await fetch(`${API.reverse}?lon=${lon}&lat=${lat}`)).json()).features?.[0];
-    if (f && state.dest === dest) {
-      const { title, sub } = placeLabel(f.properties || {});
-      dest.name = sub ? `${title}, ${sub}` : title;
-      $('destName').textContent = dest.name; $('toInput').value = title;
+    let name = null;
+    try {
+      const d = (await (await fetch(`${API.pdok}/reverse?lat=${lat}&lon=${lon}&rows=1&type=adres`)).json()).response?.docs?.[0];
+      if (d && (d.afstand ?? 0) < 150) name = d.weergavenaam;
+    } catch { /* buiten Nederland of geen verbinding */ }
+    if (!name) {
+      const f = (await (await fetch(`${API.reverse}?lon=${lon}&lat=${lat}`)).json()).features?.[0];
+      if (f) { const { title, sub } = placeLabel(f.properties || {}); name = sub ? `${title}, ${sub}` : title; }
+    }
+    if (name && state.dest === dest) {
+      dest.name = name;
+      $('destName').textContent = name; $('toInput').value = shortName(name);
     }
   } catch { /* naam is optioneel */ }
 }
@@ -1014,7 +1140,7 @@ function ttParams(sections, extras = true) {
   const q = new URLSearchParams({
     key: cfg.ttKey, travelMode: 'truck', vehicleCommercial: 'true',
     vehicleHeight: cfg.h, vehicleWidth: cfg.w, vehicleLength: cfg.l,
-    vehicleWeight: Math.round(cfg.wt * 1000), vehicleAxleWeight: Math.round(cfg.ax * 1000),
+    vehicleWeight: Math.round(effWt() * 1000), vehicleAxleWeight: Math.round(effAx() * 1000),
     traffic: 'true', instructionsType: 'text', language: 'nl-NL', routeRepresentation: 'polyline', computeTravelTimeFor: 'all',
   });
   sections.forEach((s) => q.append('sectionType', s));
@@ -1089,7 +1215,7 @@ async function vhRoute(points, heading, alts = 0) {
   if (heading != null) { locations[0].heading = Math.round(heading); locations[0].heading_tolerance = 60; }
   const body = {
     locations, costing: 'truck',
-    costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: cfg.wt, axle_load: cfg.ax,
+    costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: effWt(), axle_load: effAx(),
       top_speed: Math.round(cfg.maxSpeed || 90), axle_count: Math.round(cfg.axles || 5),
       hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } },
     directions_options: { language: 'nl-NL', units: 'kilometers' },
@@ -1164,7 +1290,7 @@ function measureCountries(rt) {
 }
 function routeCost(rt) {
   const km = rt.total / 1000;
-  const liters = km * cfg.fuelUse / 100;
+  const liters = km * cfg.fuelUse * (cfg.loaded ? 1 : 0.75) / 100; // leeg rijden ongeveer een kwart zuiniger
   const fuel = liters * cfg.fuelPrice;
   const tolls = [];
   for (const [c, e] of Object.entries(rt.countryKm || {})) {
@@ -1202,7 +1328,7 @@ function timeLeft(rt, along) {
 /* ---------- Plannen ---------- */
 function setDest(d) {
   state.dest = d;
-  addRecent(d); renderFavBtn();
+  addRecent(d); renderFavBtn(); renderDestNote();
   $('addStopBtn').hidden = state.stops.length >= MAX_STOPS || state.navigating;
   destMarker.setLngLat(pt(d)).addTo(map);
   $('destName').textContent = d.name;
@@ -1396,6 +1522,8 @@ function track() {
     const done = state.navStops.shift();
     speak(`Tussenstop bereikt: ${shortName(done.name)}.`);
     toast(`Tussenstop bereikt: ${shortName(done.name)}`, 5000);
+    if (cfg.loaded) showAction(`Gelost bij ${shortName(done.name)}?`, 'Zet op leeg', () => setLoaded(false), 20000);
+    renderStopLine();
   }
   if (state.viaPending && state.from && reached(state.from)) {
     state.viaPending = false; speak('Je bent bij je vertrekpunt. We rijden nu naar de bestemming.');
@@ -1410,6 +1538,7 @@ function track() {
   showLanes(rt, best.i, step, dm);
   jamAhead(rt, along);
   camAhead(along);
+  noteAhead(P);
   announce(step, dm);
   drawRoute();
 
@@ -1523,6 +1652,8 @@ function arrive() {
   speak('Je bent op je bestemming aangekomen');
   stopNav(true);
   toast('Je bent op je bestemming aangekomen.', 5000);
+  if (cfg.loaded) showAction('Gelost? Dan rekent de volgende route met het leeggewicht.', 'Zet op leeg', () => setLoaded(false), 20000);
+  else showAction('Weer geladen?', 'Zet op geladen', () => setLoaded(true), 20000);
 }
 async function startNav() {
   if (!state.route) return;
@@ -1531,6 +1662,8 @@ async function startNav() {
   state.announced = new Set(); // nieuwe rit: alle afslagen, files en flitsers opnieuw melden
   state.offCount = 0; state.lastOffSpeech = 0; state.stillSince = 0;
   state.navStops = [...state.stops];
+  state.navStopsTotal = state.navStops.length;
+  renderStopLine(); renderDrive();
   if (cfg.autoOffline && navigator.onLine !== false) setTimeout(saveRouteOffline, 3000);
   document.body.classList.remove('sheet-min');
   native({ type: 'nav', on: true });
@@ -1559,6 +1692,7 @@ async function startNav() {
 function stopNav(clear = false) {
   state.navigating = false; state.viaPending = false;
   native({ type: 'nav', on: false });
+  setTimeout(() => { renderStopLine(); renderDrive(); }, 0);
   setTimeout(syncSheetHeight, 50);
   document.body.classList.remove('navigating');
   $('navBar').hidden = true; $('speedCluster').hidden = true;
@@ -1632,9 +1766,7 @@ async function loadPois() {
   const q = `[out:json][timeout:25];(${POI_FILTERS.map((f) => `nwr${f}${area};`).join('')});out center tags 500;`;
   toast('Parkings en tankstations zoeken…', 8000);
   try {
-    const r = await fetch(API.overpass, { method: 'POST', body: new URLSearchParams({ data: q }) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const j = await r.json();
+    const j = await overpass(q);
     if (!state.poiOn) return;
     let n = 0;
     for (const el of j.elements || []) {
@@ -1750,6 +1882,127 @@ $('voiceBtn').addEventListener('click', () => {
   if (cfg.voice) speak('Spraak staat aan', true);
 });
 
+/* ---------- Rijtijdenteller (hulpmiddel; de tachograaf blijft leidend) ---------- */
+const DRIVE_MAX = 4.5 * 3600, DRIVE_WARN = 4 * 3600, DRIVE_FIND = 4.25 * 3600;
+const DRV = Object.assign({ driven: 0, day: 0, lastTs: 0, stillStart: 0, split: false, warned: {} }, store.get('truckroute.drive', {}));
+let drvSaved = 0;
+function saveDrive(force = false) { if (force || Date.now() - drvSaved > 15000) { drvSaved = Date.now(); store.set('truckroute.drive', DRV); } }
+const fmtHM = (sec) => `${Math.floor(sec / 3600)}:${String(Math.floor(sec % 3600 / 60)).padStart(2, '0')}`;
+function registerBreak(sec) {
+  if (sec >= 9 * 3600) { DRV.driven = 0; DRV.day = 0; DRV.split = false; DRV.warned = {}; }
+  else if (sec >= 45 * 60 || (DRV.split && sec >= 30 * 60)) { DRV.driven = 0; DRV.split = false; DRV.warned = {}; }
+  else if (sec >= 15 * 60) DRV.split = true;
+}
+function driveTick(p) {
+  if (!cfg.driveTimer || DEMO) return;
+  const now = Date.now();
+  const dt = DRV.lastTs ? (now - DRV.lastTs) / 1000 : 0;
+  DRV.lastTs = now;
+  if (dt > 15 * 60) registerBreak(dt); // app was dicht of geen GPS: telt als stilstand
+  else if ((p.speed ?? 0) > 1.5) {
+    if (DRV.stillStart) { registerBreak((now - DRV.stillStart) / 1000); DRV.stillStart = 0; }
+    DRV.driven += dt; DRV.day += dt;
+  } else if (!DRV.stillStart) DRV.stillStart = now;
+  else if (DRV.driven > 0 && (now - DRV.stillStart) / 1000 >= 45 * 60) { registerBreak((now - DRV.stillStart) / 1000); }
+  saveDrive();
+  renderDrive();
+  driveWarnings();
+}
+function renderDrive() {
+  const on = cfg.driveTimer;
+  const txt = `${fmtHM(DRV.driven)} van 4:30 · vandaag ${fmtHM(DRV.day)}`;
+  $('optDrive').hidden = !on;
+  $('optDriveText').textContent = txt;
+  const line = $('driveLine');
+  line.hidden = !on || !state.navigating;
+  line.textContent = DRV.driven >= DRIVE_MAX ? `Rijtijd ${fmtHM(DRV.driven)}: neem nu 45 min pauze` : `Rijtijd ${txt}`;
+  line.classList.toggle('warn', DRV.driven >= DRIVE_WARN && DRV.driven < DRIVE_MAX);
+  line.classList.toggle('over', DRV.driven >= DRIVE_MAX);
+}
+function driveWarnings() {
+  const w = DRV.warned;
+  if (DRV.driven >= DRIVE_WARN && !w.a) { w.a = 1; saveDrive(true); speak('Je rijdt nu 4 uur. Over een half uur moet je pauze nemen.', false, 'info'); }
+  if (DRV.driven >= DRIVE_FIND && !w.b) { w.b = 1; saveDrive(true); suggestParking(); }
+  if (DRV.driven >= DRIVE_MAX && !w.c) { w.c = 1; saveDrive(true); speak('Maximale rijtijd bereikt. Neem 45 minuten pauze.', false, 'info'); suggestParking(); }
+}
+// Dichtstbijzijnde truckparking vooruit op de route (of in de buurt zonder route).
+async function findParkingAhead() {
+  if (!state.pos) return null;
+  const P = pt(state.pos);
+  const filters = ['["amenity"="parking"]["hgv"~"^(yes|designated)$"]', '["highway"="rest_area"]', '["highway"="services"]'];
+  let area, rt = state.navigating && state.route;
+  if (rt) {
+    const pts = []; let next = state.along;
+    for (let i = state.idx; i < rt.coords.length && rt.cum[i] < state.along + 60000; i++) if (rt.cum[i] >= next) { pts.push(rt.coords[i]); next += 3000; }
+    if (pts.length < 2) rt = null;
+    else area = `(around:1500,${pts.map((c) => `${c[1].toFixed(5)},${c[0].toFixed(5)}`).join(',')})`;
+  }
+  if (!rt) area = `(around:30000,${P[1].toFixed(5)},${P[0].toFixed(5)})`;
+  const q = `[out:json][timeout:25];(${filters.map((f) => `nwr${f}${area};`).join('')});out center tags 200;`;
+  const j = await overpass(q);
+  let best = null;
+  for (const el of j.elements || []) {
+    const lat = el.lat ?? el.center?.lat, lon = el.lon ?? el.center?.lon;
+    if (lat == null) continue;
+    const name = el.tags?.name || (el.tags?.highway === 'services' ? 'Verzorgingsplaats' : el.tags?.highway === 'rest_area' ? 'Rustplaats' : 'Truckparking');
+    let d;
+    if (rt) {
+      let bi = -1, bd = Infinity, bt = 0;
+      for (let i = state.idx; i < rt.coords.length - 1 && rt.cum[i] < state.along + 62000; i++) {
+        const pr = project([lon, lat], rt.coords[i], rt.coords[i + 1]); if (pr.d < bd) { bd = pr.d; bi = i; bt = pr.t; }
+      }
+      if (bi < 0 || bd > 1500) continue;
+      d = rt.cum[bi] + (rt.cum[bi + 1] - rt.cum[bi]) * bt - state.along;
+      if (d < 500) continue;
+    } else d = dist(P, [lon, lat]);
+    if (!best || d < best.d) best = { name, lon, lat, d };
+  }
+  return best;
+}
+async function suggestParking() {
+  try {
+    const p = await findParkingAhead();
+    if (!p) { toast('Geen truckparking gevonden in de buurt. Zet Kaartopties › Truckparkings aan om verder te zoeken.', 7000); return; }
+    speak(`Dichtstbijzijnde truckparking: ${p.name}, over ${spokenDist(p.d)}.`, false, 'info');
+    showAction(`Pauze: ${p.name} over ${fmtDist(p.d)}`, 'Erheen', () => {
+      const place = { lon: p.lon, lat: p.lat, name: p.name };
+      if (state.navigating) { state.navStops.unshift(place); state.lastReroute = 0; reroute('poi'); }
+      else setDest(place);
+    }, 30000);
+  } catch { toast('Truckparkings zoeken lukte niet. Probeer het zo opnieuw.'); }
+}
+$('breakBtn').addEventListener('click', () => {
+  DRV.driven = 0; DRV.split = false; DRV.warned = {}; DRV.stillStart = 0; saveDrive(true); renderDrive();
+  toast('Rijtijd teruggezet na je pauze.');
+});
+
+/* ---------- Geladen / leeg ---------- */
+function renderLoad() {
+  $('loadBtn').classList.toggle('on', !!cfg.loaded);
+  $('loadNote').textContent = cfg.loaded ? `Gerekend met ${nl(cfg.wt)} t` : `Leeg: gerekend met ${nl(effWt())} t`;
+  $('loadPill').textContent = cfg.loaded ? 'Geladen' : 'Leeg';
+  $('loadPill').classList.toggle('empty', !cfg.loaded);
+  renderChips();
+}
+function setLoaded(on, quiet = false) {
+  if (cfg.loaded === on) return;
+  cfg.loaded = on; saveCfg(); renderLoad();
+  if (!quiet) toast(on ? `Geladen: route voor ${nl(effWt())} t` : `Leeg: route voor ${nl(effWt())} t. Er kunnen bruggen en wegen bij komen.`, 4500);
+  if (state.navigating) { state.lastReroute = 0; reroute('poi'); }
+  else if (state.dest) planRoute();
+}
+$('loadBtn').addEventListener('click', () => setLoaded(!cfg.loaded));
+$('loadPill').addEventListener('click', () => setLoaded(!cfg.loaded));
+
+/* ---------- Melding met knop ---------- */
+let actTimer;
+function showAction(text, label, fn, ms = 12000) {
+  $('actText').textContent = text; $('actBtn').textContent = label;
+  $('actBtn').onclick = () => { $('actToast').hidden = true; fn(); };
+  $('actToast').hidden = false;
+  clearTimeout(actTimer); actTimer = setTimeout(() => { $('actToast').hidden = true; }, ms);
+}
+
 /* ---------- Instellingen-venster ---------- */
 /* ---------- Weergave ---------- */
 function applyLook(v = cfg) {
@@ -1785,7 +2038,7 @@ $('settings').addEventListener('change', (e) => { if (LOOK_KEYS.includes(e.targe
 
 const FIELDS = ['h', 'w', 'l', 'wt', 'ax'];
 function renderChips() {
-  $('truckChip').textContent = `Mijn vrachtwagen: ${nl(cfg.h, 2)} m · ${nl(cfg.wt)} t · ${nl(cfg.l)} m${cfg.hz ? ' · ADR' : ''}`;
+  $('truckChip').textContent = `Mijn vrachtwagen: ${nl(cfg.h, 2)} m · ${nl(effWt())} t${cfg.loaded ? '' : ' (leeg)'} · ${nl(cfg.l)} m${cfg.hz ? ' · ADR' : ''}`;
   const tc = $('trafficChip');
   tc.textContent = hasLive() ? '' : 'Vraagt een gratis TomTom-sleutel';
   tc.classList.toggle('live', hasLive());
@@ -1806,6 +2059,7 @@ function fillForm(v) {
   buildTollInputs(); buildAccentSeg();
   $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
   $('camsAbroad').checked = !!v.camsAbroad;
+  $('emptyWt').value = v.emptyWt; $('emptyAx').value = v.emptyAx; $('driveTimer').checked = !!v.driveTimer;
   $('axles').value = v.axles; $('maxSpeed').value = v.maxSpeed; $('emission').value = v.emission; $('adrTunnel').value = v.adrTunnel || '';
   $('adrRow').hidden = !v.hz;
   for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
@@ -1841,6 +2095,10 @@ $('settings').addEventListener('close', () => {
   Object.assign(cfg, lookFromForm());
   cfg.autoOffline = $('autoOffline').checked;
   cfg.camsAbroad = $('camsAbroad').checked;
+  cfg.driveTimer = $('driveTimer').checked;
+  { const e = parseFloat(String($('emptyWt').value).replace(',', '.')); if (e > 0) cfg.emptyWt = e; }
+  { const e = parseFloat(String($('emptyAx').value).replace(',', '.')); if (e > 0) cfg.emptyAx = e; }
+  renderLoad(); renderDrive();
   { const a = parseInt($('axles').value, 10); if (a >= 2 && a <= 9) cfg.axles = a; }
   { const m = parseInt($('maxSpeed').value, 10); if (m >= 40 && m <= 130) cfg.maxSpeed = m; }
   cfg.emission = $('emission').value; cfg.adrTunnel = $('adrTunnel').value;
@@ -1959,6 +2217,35 @@ $('clearTiles').addEventListener('click', async () => {
 addEventListener('offline', () => toast('Geen internet. Opgeslagen kaarten blijven werken; een nieuwe route berekenen kan pas weer met internet.', 6000));
 addEventListener('online', () => toast('Weer verbonden met internet.'));
 
+/* ---------- Tussenstop overslaan en klantnotities onderweg ---------- */
+function renderStopLine() {
+  const box = $('stopLine');
+  const n = state.navStops.length;
+  box.hidden = !state.navigating || !n;
+  if (!n) return;
+  const total = state.navStopsTotal || n;
+  $('stopLineText').textContent = `Naar stop ${total - n + 1} van ${total}: ${shortName(state.navStops[0].name)}`;
+}
+$('skipStopBtn').addEventListener('click', () => {
+  if (!state.navStops.length) return;
+  const s0 = state.navStops.shift();
+  toast(`Overgeslagen: ${shortName(s0.name)}`);
+  renderStopLine();
+  state.lastReroute = 0; reroute('poi');
+});
+function noteAhead(P) {
+  const b = $('noteBanner');
+  const target = state.viaPending ? null : (state.navStops[0] || state.dest);
+  const f = target && findFav(target);
+  if (!f?.note) { b.hidden = true; return; }
+  const d = dist(P, pt(f));
+  if (d > 2000) { b.hidden = true; return; }
+  b.textContent = `${f.label}: ${f.note}`;
+  b.hidden = false;
+  const key = `note:${f.lon.toFixed(5)},${f.lat.toFixed(5)}`;
+  if (!state.announced.has(key)) { state.announced.add(key); speak(`Notitie bij ${f.label}: ${f.note}`, false, 'info'); }
+}
+
 /* ---------- Flitsers (vaste flitsers uit OpenStreetMap) ---------- */
 // In deze landen is een flitserwaarschuwing tijdens het rijden verboden.
 const CAM_BANNED = { DE: 'Duitsland', FR: 'Frankrijk', CH: 'Zwitserland' };
@@ -1991,9 +2278,7 @@ async function loadCams() {
   CAM.loadedFor = key;
   const q = `[out:json][timeout:25];(node["highway"="speed_camera"]${area};node["enforcement"="maxspeed"]${area};);out tags 2000;`;
   try {
-    const r = await fetch(API.overpass, { method: 'POST', body: new URLSearchParams({ data: q }) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const j = await r.json();
+    const j = await overpass(q);
     if (!cfg.cams) return;
     CAM.list = (j.elements || []).filter((e) => e.lat != null).map((e) => ({
       lon: e.lon, lat: e.lat, max: parseInt(e.tags?.maxspeed, 10) || null,
@@ -2111,7 +2396,7 @@ function syncSheetHeight() {
 }
 if ('ResizeObserver' in window) new ResizeObserver(syncSheetHeight).observe($('sheet'));
 new MutationObserver(syncSheetHeight).observe($('sheet'), { attributes: true, attributeFilter: ['hidden'] });
-renderChips(); renderVoice(); renderCams(); showSheet('none'); setGps('zoeken'); applyLook();
+renderChips(); renderVoice(); renderCams(); renderLoad(); renderDrive(); showSheet('none'); setGps('zoeken'); applyLook();
 startGps();
 if (DEMO) toast(`Demomodus: GPS wordt gesimuleerd vanaf Utrecht${DEMO_SPEEDUP > 1 ? ` (${DEMO_SPEEDUP}x sneller)` : ''}.`, 5000);
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

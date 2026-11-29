@@ -271,14 +271,14 @@ body.sheet-min .btn.primary { min-height: 50px; padding: 0 18px; }
 /* Navigatie: compact onderpaneel */
 body.navigating #planBar { display: none; }
 body.navigating .sheet-card { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; padding: 12px 14px; }
-body.navigating .stats { grid-column: 1; }
+body.navigating .stats { grid-column: 1; grid-row: 1; }
 body.navigating .stats b { font-size: min(22px, calc(4.9vw / var(--ui-zoom))); white-space: nowrap; }
 body.navigating .stats small { font-size: 10px; letter-spacing: .03em; }
 body.navigating .stats div { min-width: 0; overflow: hidden; }
 body.navigating .stats { gap: 4px 10px; }
-body.navigating .traffic-line { grid-column: 1; margin-top: 0; font-size: 14px; }
+body.navigating .traffic-line { grid-column: 1 / -1; margin-top: 0; font-size: 14px; }
 body.navigating .dest-row, body.navigating .note { display: none; }
-body.navigating .actions { grid-column: 2; grid-row: 1 / span 2; margin: 0; }
+body.navigating .actions { grid-column: 2; grid-row: 1; margin: 0; }
 body.navigating .btn.ghost { min-height: 50px; padding: 0 12px; font-size: 17px; border-color: var(--jam); color: var(--jam); }
 body.navigating .maplibregl-ctrl-bottom-right, body.navigating .maplibregl-ctrl-bottom-left { display: none; }
 
@@ -343,3 +343,34 @@ body:not(.attrib-open) .maplibregl-ctrl-attrib-inner { display: none !important;
 body:not(.attrib-open) .maplibregl-ctrl-attrib.maplibregl-compact { padding: 0; min-height: 24px; min-width: 24px; background: rgba(255, 255, 255, .7); }
 .maplibregl-ctrl-bottom-left { margin-bottom: calc(var(--sheet-h, 0px) + var(--sb)); }
 body.attrib-open .maplibregl-ctrl-attrib { max-width: calc(100vw - 90px); }
+
+/* Geladen / leeg */
+.load-pill { flex: none; padding: 5px 10px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel-2); font: 700 13px/1 var(--display); letter-spacing: .04em; text-transform: uppercase; }
+.load-pill.empty { border-color: var(--good); color: var(--good); }
+/* Notities bij klanten */
+.dest-note { margin: 6px 0 0; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); font-size: 14px; }
+.fav-note-field { margin-top: 12px; }
+.fav-note-field textarea { width: 100%; min-width: 0; padding: 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--panel-2); font: 500 15px/1.35 var(--font); color: var(--fg); text-transform: none; letter-spacing: 0; resize: vertical; }
+.fav-pin, #favDelete { width: 100%; margin-top: 8px; text-transform: none; letter-spacing: 0; font: 600 16px/1.1 var(--font); }
+.sub.note-b { background: var(--accent); color: var(--accent-fg); max-width: 100%; }
+#results li.quick .edit { color: var(--muted); }
+#pinBar { position: fixed; z-index: 30; left: max(12px, var(--sl)); right: max(12px, var(--sr)); bottom: calc(var(--sb) + 14px); padding: 14px 16px; border-radius: 16px; background: var(--panel); color: var(--fg); box-shadow: var(--shadow); zoom: var(--ui-zoom); }
+#pinBar .actions { margin-top: 10px; }
+body.pin-mode #planBar, body.pin-mode #sheet, body.pin-mode #fabs { display: none; }
+/* Actie-melding */
+#actToast { position: fixed; z-index: 21; left: 50%; transform: translateX(-50%); top: calc(var(--st) + 12px); display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 16px; border-radius: 14px; background: var(--nav); color: var(--nav-fg); box-shadow: var(--shadow); width: max-content; max-width: calc((100vw - 24px) / var(--ui-zoom)); font-size: 15px; zoom: var(--ui-zoom); }
+#actToast .btn { flex: none; background: var(--accent); color: var(--accent-fg); border: 0; min-height: 40px; }
+/* Rijtijd en tussenstop tijdens het navigeren */
+.drive-line, .stop-line { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 14px; font-weight: 600; }
+.drive-line.warn { color: var(--slow); }
+.drive-line.over { color: var(--jam); }
+.stop-line span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stop-line .btn { flex: none; min-height: 34px; padding: 0 12px; font-size: 14px; }
+body.navigating .drive-line, body.navigating .stop-line { grid-column: 1 / -1; margin-top: 0; }
+body.navigating .sheet-card > [hidden] { display: none !important; }
+#favName { font: 500 17px/1.2 var(--font); }
+.opt-drive { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 12px; min-height: 52px; }
+.opt-drive span { display: flex; flex-direction: column; font-weight: 600; }
+.opt-drive small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.opt-drive .btn { flex: none; min-height: 36px; padding: 0 12px; font-size: 14px; }
+body.navigating .dest-note { grid-column: 1 / -1; margin-top: 2px; }

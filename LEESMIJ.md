@@ -52,6 +52,18 @@ op basis van snelwegkilometers per land.
 - Vaste flitsers komen uit OpenStreetMap. In Duitsland, Frankrijk en Zwitserland staan de meldingen
   automatisch uit, omdat ze daar verboden zijn.
 
+## Voor het werk op de boerderij
+- **Zoeken via PDOK (BAG):** Nederlandse adressen komen van de overheid. Ook "postcode + huisnummer"
+  werkt, bijvoorbeeld "3888 MR 15". Bedrijfsnamen en buitenland via Photon.
+- **Klantnotitie en precieze pin:** tik op het sterretje bij de bestemming. Geef een naam, een notitie
+  ("silo achter de schuur") en tik op "Pin verplaatsen" om de pin op de inrit of silo te zetten.
+  De notitie verschijnt (en wordt voorgelezen) zodra je binnen 2 km van de klant bent.
+- **Geladen / leeg:** knop naast de bestemming of in Kaartopties. Leeg rekent de route met je
+  leeggewicht (instellingen). Na aankomst vraagt de app of je gelost hebt.
+- **Rijtijdenteller:** telt mee zolang de app open is, waarschuwt bij 4 uur en zoekt de dichtstbijzijnde
+  truckparking op je route. "Pauze gehad" in Kaartopties zet de teller terug. De tachograaf blijft leidend.
+- **Tussenstop overslaan:** tijdens het navigeren onderin bij "Naar stop 1 van 3".
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

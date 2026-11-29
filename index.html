@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -72,6 +72,7 @@
     <div id="mThen" class="sub" hidden></div>
     <div id="jamBanner" class="sub jam" hidden></div>
     <div id="camBanner" class="sub cam" hidden></div>
+    <div id="noteBanner" class="sub note-b" hidden></div>
   </div>
 </header>
 
@@ -85,6 +86,11 @@
     <button type="button" id="trafficBtn" class="opt-row"><span>Files en verkeer<small id="trafficChip"></small></span><i class="sw" aria-hidden="true"></i></button>
     <button type="button" id="poiBtn" class="opt-row"><span>Truckparkings en tanken</span><i class="sw" aria-hidden="true"></i></button>
     <button type="button" id="camBtn" class="opt-row"><span>Flitsers<small id="camNote">Vaste flitsers met melding</small></span><i class="sw" aria-hidden="true"></i></button>
+    <button type="button" id="loadBtn" class="opt-row"><span>Vrachtwagen geladen<small id="loadNote"></small></span><i class="sw" aria-hidden="true"></i></button>
+    <div class="opt-drive" id="optDrive">
+      <span><b>Rijtijd</b><small id="optDriveText">–</small></span>
+      <button type="button" id="breakBtn" class="btn small">Pauze gehad</button>
+    </div>
     <button type="button" id="voiceBtn" class="opt-row"><span>Gesproken aanwijzingen</span><i class="sw" aria-hidden="true"></i></button>
     <button type="button" id="truckChip" class="opt-truck"></button>
     <button type="button" id="moreSettings" class="btn small opt-more">Alle instellingen</button>
@@ -114,8 +120,14 @@
       <div><b id="sDist">–</b><small>afstand</small></div>
     </div>
     <div class="traffic-line" id="trafficLine" hidden></div>
+    <div id="driveLine" class="drive-line" hidden></div>
+    <div id="stopLine" class="stop-line" hidden>
+      <span id="stopLineText"></span>
+      <button type="button" id="skipStopBtn" class="btn small">Overslaan</button>
+    </div>
     <button type="button" id="costLine" class="cost" aria-label="Kosten van deze route, tik om aan te passen" hidden></button>
     <div class="dest-row">
+      <button type="button" id="loadPill" class="load-pill" aria-label="Geladen of leeg wisselen"></button>
       <p id="destName" class="dest"></p>
       <button type="button" id="lookBtn" class="mini" aria-label="Bestemming van boven bekijken (satelliet)">
         <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 15l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="16" cy="8" r="1.8" fill="currentColor"/></svg>
@@ -124,6 +136,7 @@
         <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       </button>
     </div>
+    <p id="destNote" class="dest-note" hidden></p>
     <p id="routeNote" class="note"></p>
     <div class="actions">
       <button id="cancelBtn" class="btn ghost">Wissen</button>
@@ -158,6 +171,8 @@
       <label>Lengte <span><input id="l" type="number" step="0.1" min="2" max="30" inputmode="decimal"> m</span></label>
       <label>Gewicht <span><input id="wt" type="number" step="0.5" min="1" max="60" inputmode="decimal"> t</span></label>
       <label>Aslast <span><input id="ax" type="number" step="0.5" min="1" max="20" inputmode="decimal"> t</span></label>
+      <label>Leeggewicht <span><input id="emptyWt" type="number" step="0.5" min="1" max="40" inputmode="decimal"> t</span></label>
+      <label>Aslast leeg <span><input id="emptyAx" type="number" step="0.5" min="1" max="20" inputmode="decimal"> t</span></label>
       <label>Aantal assen <span><input id="axles" type="number" step="1" min="2" max="9" inputmode="numeric"></span></label>
       <label>Max. snelheid <span><input id="maxSpeed" type="number" step="5" min="40" max="130" inputmode="numeric"> km/u</span></label>
       <label>Emissieklasse <span><select id="emission">
@@ -223,6 +238,12 @@
       <label><input type="radio" name="font" value="leesbaar"><span style="font-family:'Atkinson Hyperlegible',sans-serif">Extra leesbaar</span></label>
     </div>
 
+    <h3 id="driveSection">Rijtijden</h3>
+    <p class="hint">Telt je rijtijd mee zolang de app openstaat, en waarschuwt rond 4 uur rijden met de dichtstbijzijnde truckparking. Een pauze van 45 minuten (of 15 + 30) zet de teller terug. Je tachograaf blijft leidend.</p>
+    <div class="checks">
+      <label><input id="driveTimer" type="checkbox"> Rijtijdenteller aan</label>
+    </div>
+
     <h3 id="camSection">Flitsers</h3>
     <p class="hint">Vaste flitsers uit OpenStreetMap, met een gesproken melding tijdens het navigeren. Aan- en uitzetten doe je via Kaartopties.</p>
     <div class="checks">
@@ -264,6 +285,14 @@
 </dialog>
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<div id="actToast" role="status" aria-live="polite" hidden><span id="actText"></span><button type="button" id="actBtn" class="btn small"></button></div>
+<div id="pinBar" hidden>
+  <b>Sleep de pin naar de inrit of silo</b>
+  <div class="actions">
+    <button type="button" id="pinCancel" class="btn ghost">Annuleren</button>
+    <button type="button" id="pinDone" class="btn primary">Klaar</button>
+  </div>
+</div>
 
 <!-- Downloaden van offline kaarten -->
 <div id="dlBar" role="status" aria-live="polite" hidden>
@@ -277,11 +306,16 @@
 <!-- Favoriet bewaren -->
 <dialog id="favDlg">
   <form method="dialog">
-    <h3 class="first">Bewaar als favoriet</h3>
+    <h3 class="first" id="favTitle">Bewaar als favoriet</h3>
     <label class="keyfield" for="favName">Naam (bijv. klant of depot)
       <input id="favName" type="text" autocomplete="off" maxlength="60">
     </label>
+    <label class="keyfield fav-note-field" for="favNote">Notitie (bijv. silo achter de schuur, keren op het erf)
+      <textarea id="favNote" rows="3" maxlength="300"></textarea>
+    </label>
     <p id="favAddr" class="hint fav-addr"></p>
+    <button type="button" id="favMovePin" class="btn small fav-pin">Pin verplaatsen naar inrit of silo</button>
+    <button type="button" id="favDelete" class="btn small danger" hidden>Favoriet verwijderen</button>
     <div class="actions">
       <button value="cancel" class="btn ghost">Annuleren</button>
       <button value="ok" class="btn primary">Bewaren</button>
@@ -291,6 +325,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=14"></script>
+<script src="app.js?v=15"></script>
 </body>
 </html>
