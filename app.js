@@ -712,6 +712,22 @@ function renderStops() {
     del.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
     del.addEventListener('click', () => removeStop(i));
     row.append(pin, inp, del);
+    if (st && state.stops.length > 1) {
+      const grip = document.createElement('span');
+      grip.className = 'grip'; grip.setAttribute('role', 'button'); grip.tabIndex = 0;
+      grip.setAttribute('aria-label', `Tussenstop ${i + 1} verslepen (pijltjestoetsen verplaatsen)`);
+      grip.innerHTML = '<svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+      grip.addEventListener('pointerdown', (e) => startStopDrag(e, i, row));
+      grip.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowUp' && i > 0) { e.preventDefault(); moveStop(i, i - 1); $('stopRows').querySelectorAll('.grip')[i - 1]?.focus(); }
+        if (e.key === 'ArrowDown' && i < state.stops.length - 1) { e.preventDefault(); moveStop(i, i + 1); $('stopRows').querySelectorAll('.grip')[i + 1]?.focus(); }
+      });
+      row.append(grip);
+    }
+    // Lege nieuwe regel die je niet invult, verdwijnt vanzelf.
+    if (!st) inp.addEventListener('blur', () => setTimeout(() => {
+      if (state.addingStop && !inp.value.trim() && document.activeElement !== inp) { state.addingStop = false; renderStops(); }
+    }, 400));
     box.append(row);
   });
   $('addStopBtn').hidden = !state.dest || state.addingStop || state.stops.length >= MAX_STOPS || state.navigating;
@@ -722,6 +738,45 @@ function renderStops() {
     return new maplibregl.Marker({ element: el }).setLngLat(pt(st)).addTo(map);
   });
   setTimeout(syncSheetHeight, 0);
+}
+/* Tussenstops verslepen met de greep */
+function moveStop(from, to) {
+  if (from === to) return;
+  const [st] = state.stops.splice(from, 1);
+  state.stops.splice(to, 0, st);
+  renderStops();
+  if (state.dest) planRoute();
+}
+function startStopDrag(e, from, row) {
+  e.preventDefault();
+  const rows = [...$('stopRows').children].slice(0, state.stops.length);
+  const h = row.getBoundingClientRect().height;
+  const y0 = e.clientY;
+  let to = from;
+  row.classList.add('dragging');
+  const grip = e.currentTarget;
+  try { grip.setPointerCapture(e.pointerId); } catch { /* niet ondersteund */ }
+  const move = (ev) => {
+    const dy = ev.clientY - y0;
+    to = Math.max(0, Math.min(rows.length - 1, from + Math.round(dy / h)));
+    row.style.transform = `translateY(${dy}px)`;
+    rows.forEach((r, k) => {
+      if (r === row) return;
+      let shift = 0;
+      if (from < to && k > from && k <= to) shift = -h;
+      if (from > to && k < from && k >= to) shift = h;
+      r.style.transform = shift ? `translateY(${shift}px)` : '';
+    });
+  };
+  const up = () => {
+    grip.removeEventListener('pointermove', move); grip.removeEventListener('pointerup', up); grip.removeEventListener('pointercancel', up);
+    rows.forEach((r) => { r.style.transform = ''; });
+    row.classList.remove('dragging');
+    if (to !== from) { navigator.vibrate?.(15); moveStop(from, to); }
+  };
+  grip.addEventListener('pointermove', move);
+  grip.addEventListener('pointerup', up);
+  grip.addEventListener('pointercancel', up);
 }
 function setStop(i, place) {
   if (i >= state.stops.length) state.stops.push(place); else state.stops[i] = place;
