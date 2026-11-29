@@ -227,6 +227,11 @@ body.sheet-min .btn.primary { min-height: 50px; padding: 0 18px; }
 .dl-track i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
 #dlBar .mini { grid-column: 2; grid-row: 1 / span 2; color: var(--nav-fg); }
 
+/* Extra vrachtwagengegevens */
+.grid select, .adr-row select { width: 100%; min-width: 0; padding: 10px 8px; border: 2px solid var(--line); border-radius: 10px; background: var(--panel-2); font: 600 16px var(--font); color: var(--fg); }
+.checks .adr-row { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-left: 32px; font-size: 13px; color: var(--muted); }
+.small-note { font-size: 12px; margin-top: 10px; }
+
 /* Kosten */
 .cost { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 10px; width: 100%; margin-top: 10px; padding: 9px 12px; border: 0; border-radius: 12px; background: var(--panel-2); text-align: left; }
 .cost b { font: 700 22px/1 var(--display); font-variant-numeric: tabular-nums; }

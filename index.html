@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -78,6 +78,9 @@
 
 <!-- Knoppen rechts -->
 <div id="fabs">
+  <button id="satBtn" class="fab" aria-label="Satellietbeeld aan/uit" title="Satelliet">
+    <svg viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  </button>
   <button id="trafficBtn" class="fab" aria-label="Verkeer op de kaart aan/uit" title="Live verkeer">
     <svg viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="7" r="1.8" fill="#e5412f"/><circle cx="12" cy="12" r="1.8" fill="#f5a400"/><circle cx="12" cy="17" r="1.8" fill="#2fa45a"/></svg>
   </button>
@@ -112,6 +115,9 @@
     <button type="button" id="costLine" class="cost" aria-label="Kosten van deze route, tik om aan te passen" hidden></button>
     <div class="dest-row">
       <p id="destName" class="dest"></p>
+      <button type="button" id="lookBtn" class="mini" aria-label="Bestemming van boven bekijken (satelliet)">
+        <svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 15l5-5 4 4 3-3 6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="16" cy="8" r="1.8" fill="currentColor"/></svg>
+      </button>
       <button type="button" id="favBtn" class="mini fav" aria-label="Bewaar als favoriet" aria-pressed="false">
         <svg viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.3 5.9.9-4.25 4.1 1 5.8L12 16.9l-5.25 2.7 1-5.8L3.5 9.7l5.9-.9z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
       </button>
@@ -150,12 +156,27 @@
       <label>Lengte <span><input id="l" type="number" step="0.1" min="2" max="30" inputmode="decimal"> m</span></label>
       <label>Gewicht <span><input id="wt" type="number" step="0.5" min="1" max="60" inputmode="decimal"> t</span></label>
       <label>Aslast <span><input id="ax" type="number" step="0.5" min="1" max="20" inputmode="decimal"> t</span></label>
+      <label>Aantal assen <span><input id="axles" type="number" step="1" min="2" max="9" inputmode="numeric"></span></label>
+      <label>Max. snelheid <span><input id="maxSpeed" type="number" step="5" min="40" max="130" inputmode="numeric"> km/u</span></label>
+      <label>Emissieklasse <span><select id="emission">
+        <option value="euro6">Euro VI of nieuwer</option>
+        <option value="euro5">Euro V</option>
+        <option value="old">Euro IV of ouder</option>
+        <option value="electric">Elektrisch</option>
+      </select></span></label>
     </div>
     <div class="checks">
       <label><input id="hz" type="checkbox"> Gevaarlijke stoffen (ADR)</label>
+      <label id="adrRow" class="adr-row">ADR-tunnelcategorie
+        <select id="adrTunnel">
+          <option value="">Weet ik niet / geen</option>
+          <option value="B">B</option><option value="C">C</option><option value="D">D</option><option value="E">E</option>
+        </select>
+      </label>
       <label><input id="toll" type="checkbox"> Tolwegen vermijden</label>
       <label><input id="ferry" type="checkbox"> Veerponten vermijden</label>
     </div>
+    <p class="hint small-note">Milieuzones (bij Euro V of ouder) en de ADR-tunnelcategorie worden alleen meegenomen met live verkeer (TomTom-sleutel). De maximale snelheid geldt altijd.</p>
 
     <h3>Live verkeer</h3>
     <p class="hint">Voor files, vertraging, rijstrookadvies en maximumsnelheden gebruikt de app TomTom. Daarvoor heb je een gratis sleutel nodig (2.500 routes per dag, zonder creditcard).</p>
@@ -261,6 +282,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

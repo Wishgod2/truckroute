@@ -50,6 +50,12 @@ jobs:
           sleep 30
           xcrun simctl io "$UDID" screenshot results/1b-alternatieven.png
 
+          # Test 1c: bestemming van boven bekijken (luchtfoto PDOK), erf bij Uddel
+          xcrun simctl terminate "$UDID" "$BID" || true
+          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=1&to=52.2662,5.7803&look=1"
+          sleep 35
+          xcrun simctl io "$UDID" screenshot results/1c-satelliet.png
+
           # Test 2: echte route Utrecht -> Rotterdam (Maasvlakte) en navigatie starten (gesimuleerd rijden)
           xcrun simctl terminate "$UDID" "$BID" || true
           xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=6&to=51.9550,4.0330&autostart=1"

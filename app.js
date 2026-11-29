@@ -27,9 +27,9 @@ const native = (msg) => { try { window.webkit.messageHandlers.truckroute.postMes
 
 /* ---------- Instellingen ---------- */
 const PRESETS = {
-  trekker: { h: 4.0, w: 2.55, l: 16.5, wt: 40, ax: 11.5 },
-  bakwagen: { h: 3.6, w: 2.55, l: 10, wt: 18, ax: 10 },
-  bestel: { h: 2.7, w: 2.1, l: 6.5, wt: 3.5, ax: 2 },
+  trekker: { h: 4.0, w: 2.55, l: 16.5, wt: 40, ax: 11.5, axles: 5, maxSpeed: 80 },
+  bakwagen: { h: 3.6, w: 2.55, l: 10, wt: 18, ax: 10, axles: 2, maxSpeed: 80 },
+  bestel: { h: 2.7, w: 2.1, l: 6.5, wt: 3.5, ax: 2, axles: 2, maxSpeed: 100 },
 };
 // Tol voor vrachtwagens in euro per km (schatting voor een zware trekker-oplegger, Euro VI). Zelf aan te passen.
 const TOLL_COUNTRIES = { NL: 'Nederland', BE: 'België', DE: 'Duitsland', FR: 'Frankrijk', LU: 'Luxemburg', AT: 'Oostenrijk',
@@ -40,7 +40,8 @@ const TOLL_DEFAULTS = { NL: 0.19, BE: 0.20, DE: 0.35, FR: 0.25, LU: 0, AT: 0.45,
 const TOLL_ALL_ROADS = { CH: true }; // Zwitserland rekent op alle wegen, de rest op snelwegen
 const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voice: true, ttKey: '', trafficLayer: true,
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
-  theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false };
+  theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
+  axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -281,7 +282,39 @@ async function applyMapStyle() {
   }
   toast('De kaart kan niet worden geladen. Controleer je internet, of sla eerst kaarten op voor offline gebruik.', 6000);
 }
-map.on('style.load', () => { add3dBuildings(); addRouteLayers(); applyTrafficLayer(); });
+map.on('style.load', () => { add3dBuildings(); addRouteLayers(); applyTrafficLayer(); applySatellite(); });
+
+/* ---------- Satellietbeeld ---------- */
+// Nederland: luchtfoto's van de overheid (PDOK, zeer scherp). Elders: Esri World Imagery.
+const SAT = {
+  pdok: 'https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg',
+  esri: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+};
+function applySatellite() {
+  if (!map.getStyle()) return;
+  ['sat-pdok', 'sat-esri'].forEach((id) => { if (map.getLayer(id)) map.removeLayer(id); if (map.getSource(id)) map.removeSource(id); });
+  $('satBtn').classList.toggle('on', !!cfg.satellite);
+  const layers = map.getStyle().layers || [];
+  // 3D-gebouwen verbergen boven een luchtfoto
+  layers.filter((l) => l.type === 'fill-extrusion').forEach((l) => map.setLayoutProperty(l.id, 'visibility', cfg.satellite ? 'none' : 'visible'));
+  if (!cfg.satellite) return;
+  const before = layers.find((l) => l.type === 'symbol')?.id || (map.getLayer('tt-flow') ? 'tt-flow' : map.getLayer('route-alts-casing') ? 'route-alts-casing' : undefined);
+  map.addSource('sat-esri', { type: 'raster', tiles: [SAT.esri], tileSize: 256, maxzoom: 19, attribution: 'Satellietbeeld © Esri, Maxar, Earthstar Geographics' });
+  map.addSource('sat-pdok', { type: 'raster', tiles: [SAT.pdok], tileSize: 256, maxzoom: 21, bounds: [3.1, 50.6, 7.3, 53.7], attribution: 'Luchtfoto © Beeldmateriaal Nederland (PDOK)' });
+  map.addLayer({ id: 'sat-esri', type: 'raster', source: 'sat-esri' }, before);
+  map.addLayer({ id: 'sat-pdok', type: 'raster', source: 'sat-pdok' }, before);
+  updatePdok();
+}
+// PDOK geeft buiten Nederland lege beelden: dan alleen Esri tonen.
+function updatePdok() {
+  if (!map.getLayer('sat-pdok')) return;
+  const c = map.getCenter();
+  map.setLayoutProperty('sat-pdok', 'visibility', countryAt(c.lng, c.lat, null) === 'NL' ? 'visible' : 'none');
+}
+map.on('moveend', updatePdok);
+function setSatellite(on) {
+  cfg.satellite = on; saveCfg(); applySatellite();
+}
 
 function add3dBuildings() {
   const style = map.getStyle();
@@ -641,6 +674,7 @@ async function travelMatrix(points) {
   const locs = points.map((p) => ({ lat: p[1], lon: p[0] }));
   const body = { sources: locs, targets: locs, costing: 'truck',
     costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: cfg.wt, axle_load: cfg.ax,
+      top_speed: Math.round(cfg.maxSpeed || 90), axle_count: Math.round(cfg.axles || 5),
       hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } } };
   const r = await fetch(`${API.valhalla.replace(/\/route$/, '')}/sources_to_targets?json=${encodeURIComponent(JSON.stringify(body))}`);
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -762,7 +796,7 @@ const TT_KIND = {
   ROUNDABOUT_CROSS: 'roundabout', ROUNDABOUT_RIGHT: 'roundabout', ROUNDABOUT_LEFT: 'roundabout', ROUNDABOUT_BACK: 'roundabout',
   TAKE_FERRY: 'ferry',
 };
-function ttParams(sections) {
+function ttParams(sections, extras = true) {
   const q = new URLSearchParams({
     key: cfg.ttKey, travelMode: 'truck', vehicleCommercial: 'true',
     vehicleHeight: cfg.h, vehicleWidth: cfg.w, vehicleLength: cfg.l,
@@ -770,7 +804,11 @@ function ttParams(sections) {
     traffic: 'true', instructionsType: 'text', language: 'nl-NL', routeRepresentation: 'polyline', computeTravelTimeFor: 'all',
   });
   sections.forEach((s) => q.append('sectionType', s));
+  if (cfg.maxSpeed) q.set('vehicleMaxSpeed', Math.round(cfg.maxSpeed));
+  if (cfg.axles) q.set('vehicleNumberOfAxles', Math.round(cfg.axles));
   if (cfg.hz) q.append('vehicleLoadType', 'otherHazmatGeneral');
+  if (cfg.hz && cfg.adrTunnel) q.set('vehicleAdrTunnelRestrictionCode', cfg.adrTunnel);
+  if (extras && (cfg.emission === 'euro5' || cfg.emission === 'old')) q.append('avoid', 'lowEmissionZones');
   if (cfg.toll) q.append('avoid', 'tollRoads');
   if (cfg.ferry) q.append('avoid', 'ferries');
   return q;
@@ -778,8 +816,14 @@ function ttParams(sections) {
 async function ttRoute(points, heading, alts = 0) {
   const locs = points.map((p) => `${p[1].toFixed(6)},${p[0].toFixed(6)}`).join(':');
   let r;
-  for (const sections of [['traffic', 'lanes', 'speedLimit', 'motorway', 'tollRoad'], ['traffic', 'lanes', 'speedLimit'], ['traffic']]) {
-    const q = ttParams(sections);
+  const attempts = [
+    [['traffic', 'lanes', 'speedLimit', 'motorway', 'tollRoad'], true],
+    [['traffic', 'lanes', 'speedLimit', 'motorway', 'tollRoad'], false],
+    [['traffic', 'lanes', 'speedLimit'], false],
+    [['traffic'], false],
+  ];
+  for (const [sections, extras] of attempts) {
+    const q = ttParams(sections, extras);
     if (heading != null) q.set('vehicleHeading', Math.round(heading));
     if (alts) q.set('maxAlternatives', alts);
     r = await fetch(`${API.tomtom}/routing/1/calculateRoute/${locs}/json?${q}`);
@@ -832,6 +876,7 @@ async function vhRoute(points, heading, alts = 0) {
   const body = {
     locations, costing: 'truck',
     costing_options: { truck: { height: cfg.h, width: cfg.w, length: cfg.l, weight: cfg.wt, axle_load: cfg.ax,
+      top_speed: Math.round(cfg.maxSpeed || 90), axle_count: Math.round(cfg.axles || 5),
       hazmat: !!cfg.hz, use_tolls: cfg.toll ? 0 : 0.5, use_ferry: cfg.ferry ? 0 : 0.5 } },
     directions_options: { language: 'nl-NL', units: 'kilometers' },
   };
@@ -1066,6 +1111,7 @@ function setRoute(rt) {
   $('routeNote').textContent = notes.length ? `Let op: route ${notes.join(' en ')}.` : '';
   if (state.poiOn && !state.navigating) loadPois();
   if (AUTO_START && !autoDone && !state.navigating) { autoDone = true; setTimeout(startNav, 1500); }
+  if (params.has('look') && !autoDone) { autoDone = true; setTimeout(() => $('lookBtn').click(), 1500); }
 }
 function drawRoute() {
   const rt = state.route;
@@ -1432,6 +1478,19 @@ $('poiBtn').addEventListener('click', () => {
   $('poiBtn').classList.toggle('on', state.poiOn);
   if (state.poiOn) loadPois(); else { clearPois(); toast('Parkings en tankstations verborgen.'); }
 });
+$('satBtn').addEventListener('click', () => {
+  setSatellite(!cfg.satellite);
+  toast(cfg.satellite ? 'Satellietbeeld aan' : 'Kaart');
+});
+$('lookBtn').addEventListener('click', () => {
+  if (!state.dest) return;
+  if (!cfg.satellite) setSatellite(true);
+  setSheetMin(true);
+  setFollow(false);
+  setTimeout(() => map.flyTo({ center: pt(state.dest), zoom: 18.3, pitch: 0, bearing: 0, duration: 1600,
+    padding: { top: $('planBar').getBoundingClientRect().bottom, bottom: $('sheet').getBoundingClientRect().height, left: 0, right: 0 } }), 250);
+  toast('Je bestemming van boven. Tik op de laagknop om terug te gaan naar de kaart.', 5000);
+});
 $('trafficBtn').addEventListener('click', () => {
   if (!hasLive()) { toast('Live verkeer staat nog uit. Voeg een gratis TomTom-sleutel toe bij de instellingen.', 5000); openSettings(true); return; }
   cfg.trafficLayer = !cfg.trafficLayer; saveCfg(); applyTrafficLayer();
@@ -1499,6 +1558,8 @@ function buildTollInputs() {
 function fillForm(v) {
   buildTollInputs(); buildAccentSeg();
   $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
+  $('axles').value = v.axles; $('maxSpeed').value = v.maxSpeed; $('emission').value = v.emission; $('adrTunnel').value = v.adrTunnel || '';
+  $('adrRow').hidden = !v.hz;
   for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
   $('fuelUse').value = v.fuelUse; $('fuelPrice').value = v.fuelPrice;
   for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = v.tollRates?.[c] ?? TOLL_DEFAULTS[c];
@@ -1511,6 +1572,7 @@ function openSettings(focusKey = false) {
   if (focusKey) { $('settings').querySelector('details').open = true; $('ttKey').scrollIntoView({ block: 'center' }); }
 }
 $('settingsBtn').addEventListener('click', () => openSettings());
+$('hz').addEventListener('change', () => { $('adrRow').hidden = !$('hz').checked; });
 // Tik naast het menu = sluiten zonder opslaan.
 $('settings').addEventListener('click', (e) => { if (e.target === $('settings')) $('settings').close('cancel'); });
 $('truckChip').addEventListener('click', () => openSettings());
@@ -1531,6 +1593,9 @@ $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') { applyLook(cfg); return; } // niet opgeslagen: weergave terugzetten
   Object.assign(cfg, lookFromForm());
   cfg.autoOffline = $('autoOffline').checked;
+  { const a = parseInt($('axles').value, 10); if (a >= 2 && a <= 9) cfg.axles = a; }
+  { const m = parseInt($('maxSpeed').value, 10); if (m >= 40 && m <= 130) cfg.maxSpeed = m; }
+  cfg.emission = $('emission').value; cfg.adrTunnel = $('adrTunnel').value;
   FIELDS.forEach((k) => { const v = parseFloat(String($(k).value).replace(',', '.')); if (!Number.isNaN(v) && v > 0) cfg[k] = v; });
   cfg.hz = $('hz').checked; cfg.toll = $('toll').checked; cfg.ferry = $('ferry').checked;
   const num = (id) => parseFloat(String($(id).value).replace(',', '.'));
@@ -1690,7 +1755,7 @@ function syncSheetHeight() {
   const free = innerHeight - h - top.getBoundingClientRect().bottom;
   const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
   const nav = document.body.classList.contains('navigating');
-  const tooLow = free < (4 * 62 + 30) * z;
+  const tooLow = free < (5 * 62 + 30) * z;
   // Plannen: knoppen naast elkaar, of even weg als ook dat niet past. Navigeren: onder elkaar, alleen spraak en positie.
   $('fabs').classList.toggle('row', !nav && tooLow);
   $('fabs').classList.toggle('gone', !nav && free < 78 * z);
