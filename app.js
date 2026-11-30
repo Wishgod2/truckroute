@@ -872,34 +872,90 @@ async function pdokSearch(q, signal) {
   const fl = 'weergavenaam,type,centroide_ll';
   const url = m
     ? `${API.pdok}/free?q=${encodeURIComponent(`postcode:${m[1]}${m[2].toUpperCase()} AND huisnummer:${m[3]}`)}&fq=type:adres&rows=5&fl=${fl}`
-    : `${API.pdok}/free?q=${encodeURIComponent(q)}&fq=${encodeURIComponent('type:(adres OR weg OR woonplaats OR postcode)')}&rows=6&fl=${fl}`;
+    : `${API.pdok}/free?q=${encodeURIComponent(q)}&fq=${encodeURIComponent('type:(adres OR weg OR woonplaats OR postcode)')}&rows=10&fl=${fl}`;
   const j = await (await fetch(url, { signal })).json();
   return (j.response?.docs || []).map((d) => {
     const mm = /POINT\(([-\d.]+) ([-\d.]+)\)/.exec(d.centroide_ll || '');
     if (!mm) return null;
     const [title, ...rest] = (d.weergavenaam || '').split(', ');
-    return { lon: +mm[1], lat: +mm[2], title, sub: rest.join(', '), src: 'pdok' };
+    const sub = rest.join(', ') + (d.type === 'weg' ? ' · straat' : d.type === 'woonplaats' ? ' · plaats' : '');
+    return { lon: +mm[1], lat: +mm[2], title, sub, type: d.type, src: 'pdok' };
   }).filter(Boolean);
 }
 async function photonSearch(q, signal) {
   const c = state.pos ? pt(state.pos) : map.getCenter().toArray();
-  const j = await (await fetch(`${API.geocode}?q=${encodeURIComponent(q)}&limit=6&lat=${c[1]}&lon=${c[0]}`, { signal })).json();
+  const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 5000); // traag? niet op wachten
+  signal.addEventListener('abort', () => ctrl.abort());
+  let j;
+  try { j = await (await fetch(`${API.geocode}?q=${encodeURIComponent(q)}&limit=6&lat=${c[1]}&lon=${c[0]}`, { signal: ctrl.signal })).json(); }
+  finally { clearTimeout(t); }
   return (j.features || []).map((f) => ({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ...placeLabel(f.properties || {}), src: 'photon' }));
+}
+// "Straat 13", "Straat 13a", "Straat 13, Plaats"
+const ADDR_RE = /^\s*(.+?)\s+(\d+)\s*([a-zA-Z]{0,2})(?:[\s,]+([^\d].*))?$/;
+const norm = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+function editDistance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  }
+  return d[a.length][b.length];
+}
+function rankResults(q, pd, ph) {
+  const ref = state.pos ? pt(state.pos) : map.getCenter().toArray();
+  const m = q.match(ADDR_RE);
+  const want = m && !PC_RE.test(q) ? { street: norm(m[1]), nr: m[2], letter: (m[3] || '').toLowerCase() } : null;
+  const isExact = (it) => want && norm(it.title).startsWith(want.street + want.nr + want.letter) && !/\d/.test(norm(it.title).slice((want.street + want.nr + want.letter).length, (want.street + want.nr + want.letter).length + 1));
+  const withD = (arr) => arr.map((it, i) => ({ ...it, i, d: dist(ref, [it.lon, it.lat]) }));
+  // In de buurt (binnen 100 km) eerst, verder de volgorde van de zoekdienst aanhouden.
+  const near = (a, b) => ((a.d > 100000) - (b.d > 100000)) || (a.i - b.i);
+  const P = withD(pd).sort(near), H = withD(ph).filter((x) => !pd.some((y) => dist([x.lon, x.lat], [y.lon, y.lat]) < 80)).sort(near);
+  const exact = [...P, ...H].filter(isExact).sort((a, b) => a.d - b.d);
+  let notice = null;
+  if (want && !exact.length) {
+    const street = m[1].trim();
+    // Bijna dezelfde straatnaam met precies dit huisnummer (tikfout of andere spelling)? Dan als suggestie bovenaan.
+    const similar = [...P, ...H].filter((it) => {
+      const t = norm(it.title), mm = t.match(/^(.*?)(\d+)([a-z]{0,2})$/);
+      return mm && mm[2] === want.nr && editDistance(mm[1], want.street) <= 2;
+    }).sort((a, b) => a.d - b.d).slice(0, 2).map((it) => ({ ...it, sub: `${it.sub} · bedoelde je dit?` }));
+    if (similar.length) {
+      const rest = [...P, ...H].filter((it) => !similar.some((x) => x.i === it.i && x.src === it.src));
+      return { items: [...similar, ...rest].slice(0, 9), notice: `${street} ${m[2]}${m[3] || ''} niet gevonden. Bedoelde je een van deze?` };
+    }
+    notice = `Huisnummer ${m[2]}${m[3] || ''} niet gevonden aan de ${street}. Kies de straat hieronder en zet de pin zo nodig zelf goed (ster › Pin verplaatsen).`;
+    // De straat zelf (dichtstbij eerst) bovenaan zetten.
+    const streets = P.filter((it) => it.type === 'weg' && norm(it.title) === want.street).sort((a, b) => a.d - b.d);
+    const rest = [...P, ...H].filter((it) => !streets.includes(it));
+    return { items: [...streets, ...rest].slice(0, 9), notice };
+  }
+  const rest = [...P, ...H].filter((it) => !exact.includes(it));
+  return { items: [...exact, ...rest].slice(0, 9), notice };
 }
 async function search(q) {
   searchAbort?.abort();
   searchAbort = new AbortController();
   const signal = searchAbort.signal;
-  const [a, b] = await Promise.allSettled([pdokSearch(q, signal), photonSearch(q, signal)]);
-  if (signal.aborted) return;
-  const pd = a.status === 'fulfilled' ? a.value : [];
-  const ph = b.status === 'fulfilled' ? b.value : [];
-  if (!pd.length && !ph.length && a.status === 'rejected' && b.status === 'rejected') {
-    toast('Zoeken lukt niet. Controleer je internetverbinding.'); return;
-  }
-  // PDOK eerst; Photon-resultaten die op dezelfde plek liggen, weglaten.
-  const items = [...pd, ...ph.filter((x) => !pd.some((y) => dist([x.lon, x.lat], [y.lon, y.lat]) < 80))].slice(0, 9);
-  renderResults(items);
+  renderSearching();
+  let pd = [], ph = [], pdDone = false, phDone = false, pdErr = false, phErr = false;
+  const show = () => {
+    if (signal.aborted) return;
+    const { items, notice } = rankResults(q, pd, ph);
+    if (!items.length && !(pdDone && phDone)) return; // nog wachten op de andere dienst
+    renderResults(items, notice, !(pdDone && phDone));
+  };
+  // Resultaten tonen zodra er iets binnen is; de tweede dienst komt erbij.
+  const a = pdokSearch(q, signal).then((r) => { pd = r; }).catch(() => { pdErr = true; }).finally(() => { pdDone = true; show(); });
+  const b = photonSearch(q, signal).then((r) => { ph = r; }).catch(() => { phErr = true; }).finally(() => { phDone = true; show(); });
+  await Promise.allSettled([a, b]);
+  if (!signal.aborted && pdErr && phErr) toast('Zoeken lukt niet. Controleer je internetverbinding.');
+}
+function renderSearching() {
+  const ul = $('results');
+  ul.replaceChildren();
+  const li = document.createElement('li'); li.className = 'head'; li.textContent = 'Zoeken…';
+  ul.append(li); ul.hidden = false;
 }
 function placeLabel(pr) {
   const street = [pr.street, pr.housenumber].filter(Boolean).join(' ');
@@ -907,9 +963,10 @@ function placeLabel(pr) {
   const sub = [pr.name && street ? street : '', [pr.postcode, pr.city].filter(Boolean).join(' '), pr.country].filter(Boolean).join(', ');
   return { title, sub };
 }
-function renderResults(items) {
+function renderResults(items, notice = null, more = false) {
   const ul = $('results');
   ul.replaceChildren();
+  if (notice) { const li = document.createElement('li'); li.className = 'notice'; li.textContent = notice; ul.append(li); }
   if (!items.length) {
     const li = document.createElement('li'); li.textContent = 'Niets gevonden. Probeer een plaatsnaam, adres of postcode met huisnummer.'; ul.append(li);
   }
@@ -925,6 +982,7 @@ function renderResults(items) {
     li.addEventListener('keydown', (e) => { if (e.key === 'Enter') choose(); });
     ul.append(li);
   }
+  if (more) { const li = document.createElement('li'); li.className = 'head'; li.textContent = 'Meer resultaten zoeken…'; ul.append(li); }
   ul.hidden = false;
 }
 function choosePlace(place, title = shortName(place.name)) {

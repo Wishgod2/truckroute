@@ -422,3 +422,5 @@ body.navigating .nav-alts { grid-column: 1 / -1; }
 
 .opt-panel.side { bottom: 0; right: calc(100% + 10px); width: min(300px, calc((100vw - 100px) / var(--ui-zoom))); }
 .opt-panel > * { flex-shrink: 0; }
+
+#results li.notice { pointer-events: none; font-size: 14px; color: var(--fg); background: color-mix(in srgb, var(--accent) 16%, transparent); border-radius: 10px; margin-bottom: 4px; }
