@@ -573,7 +573,7 @@ const fromMarker = new maplibregl.Marker({ color: '#2b7bff' });
 
 function updateMe() {
   const p = state.pos; if (!p) return;
-  meMarker.setLngLat(pt(p)).setRotation(headingFor());
+  if (!(state.navigating && anim.running)) meMarker.setLngLat(pt(p)).setRotation(headingFor());
   if (!meOnMap) { meMarker.addTo(map); meOnMap = true; }
   const kmh = p.speed != null && p.speed >= 0 ? Math.round(p.speed * 3.6) : null;
   $('speedVal').textContent = kmh ?? '–';
@@ -594,16 +594,96 @@ function headingFor() {
 function camera(instant = false) {
   const p = state.pos; if (!p || !state.follow) return;
   if (state.navigating) {
-    const sp = p.speed ?? 0;
-    const zoom = sp > 25 ? 15.3 : sp > 14 ? 16.2 : 17;
-    map.easeTo({ center: pt(p), bearing: headingFor(), pitch: 60, zoom,
-      padding: { top: Math.round(innerHeight * 0.45), bottom: 110, left: 0, right: 0 },
-      duration: instant ? 0 : 950, easing: (t) => t });
+    startAnim(); // kaart en pijl bewegen elk beeldje mee (zie Vloeiende beweging)
   } else {
     map.easeTo({ center: pt(p), zoom: Math.max(map.getZoom(), 15), duration: instant ? 0 : 600 });
   }
 }
 map.on('dragstart', () => setFollow(false));
+
+/* ---------- Vloeiende beweging tijdens navigeren ----------
+   GPS geeft ongeveer 1 positie per seconde. Tussen twee posities schuift de pijl elk beeldje
+   verder (60 per seconde), langs de route en met de snelheid vooruitgerekend, zodat hij niet
+   achterloopt. Kaart en pijl bewegen in hetzelfde ritme; draaien en zoomen gaan geleidelijk. */
+const anim = { running: false, v: 0, mode: 'll', route: null, fromA: 0, toA: 0, curA: 0, from: null, to: null, cur: null,
+  t0: 0, dur: 1000, lastFix: 0, bearing: null, zoom: null, targetZoom: 16.5, lastFrame: 0, lastDraw: 0 };
+const navPadding = () => ({ top: Math.round(innerHeight * 0.45), bottom: 110, left: 0, right: 0 });
+function pointAtAlong(rt, a) {
+  const cum = rt.cum, n = cum.length;
+  a = Math.max(0, Math.min(rt.total, a));
+  let lo = 0, hi = n - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (cum[mid] <= a) lo = mid; else hi = mid; }
+  const seg = cum[hi] - cum[lo], t = seg ? (a - cum[lo]) / seg : 0;
+  const p0 = rt.coords[lo], p1 = rt.coords[hi];
+  return { ll: [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t], i: lo };
+}
+// Vooruitkijken in de bocht: richting naar een punt 30 m verder geeft een rustiger beeld.
+const bearingAlong = (rt, a) => bearing(pointAtAlong(rt, a - 5).ll, pointAtAlong(rt, a + 30).ll);
+function curDisplay(now) {
+  const el = now - anim.t0, k = Math.min(1, el / anim.dur);
+  if (anim.mode === 'route' && anim.route) {
+    let a = anim.fromA + (anim.toA - anim.fromA) * k;
+    // Komt de volgende GPS-positie later dan verwacht? Dan met dezelfde snelheid doorrijden (max. 1,5 s).
+    if (el > anim.dur) a = Math.min(anim.route.total, anim.toA + anim.v * Math.min(1500, el - anim.dur) / 1000);
+    return { a, ll: pointAtAlong(anim.route, a).ll };
+  }
+  if (!anim.from) return null;
+  return { ll: [anim.from[0] + (anim.to[0] - anim.from[0]) * k, anim.from[1] + (anim.to[1] - anim.from[1]) * k] };
+}
+// Nieuwe GPS-positie: het volgende stuk van de animatie bepalen.
+function animFix(onRoute, along) {
+  const now = performance.now();
+  const p = state.pos, v = Math.max(0, p.speed ?? 0);
+  anim.v = v;
+  const gap = anim.lastFix ? now - anim.lastFix : 1000;
+  anim.lastFix = now;
+  anim.dur = Math.max(400, Math.min(1800, gap));
+  const cur = curDisplay(now);
+  const rt = state.route;
+  if (onRoute && rt) {
+    const target = Math.min(rt.total, along + v * anim.dur / 1000); // waar je bij de volgende positie ongeveer bent
+    let fromA = anim.mode === 'route' && anim.route === rt && cur?.a != null ? cur.a : along;
+    if (Math.abs(fromA - along) > 150) fromA = along; // te ver uit elkaar: niet terugschuiven, gewoon verspringen
+    anim.mode = 'route'; anim.route = rt;
+    anim.fromA = fromA; anim.toA = Math.max(fromA, target);
+  } else {
+    const h = Number.isFinite(p.heading) ? rad(p.heading) : 0;
+    const ahead = v * anim.dur / 1000;
+    const to = [p.lon + Math.sin(h) * ahead / (111320 * Math.cos(rad(p.lat))), p.lat + Math.cos(h) * ahead / 111320];
+    anim.mode = 'll'; anim.route = null;
+    anim.from = cur?.ll || [p.lon, p.lat]; anim.to = v > 1 ? to : [p.lon, p.lat];
+  }
+  anim.t0 = now;
+  anim.targetZoom = v > 25 ? 15.3 : v > 14 ? 16.2 : 17;
+  startAnim();
+}
+function startAnim() {
+  if (anim.running || !state.navigating) return;
+  anim.running = true; anim.lastFrame = 0;
+  requestAnimationFrame(frame);
+}
+function frame(ts) {
+  if (!state.navigating || document.visibilityState === 'hidden') { anim.running = false; return; }
+  requestAnimationFrame(frame);
+  const dt = anim.lastFrame ? Math.min(100, ts - anim.lastFrame) : 16; anim.lastFrame = ts;
+  const d = curDisplay(performance.now());
+  if (!d) return;
+  if (d.a != null) anim.curA = d.a;
+  anim.cur = d.ll;
+  const p = state.pos;
+  let brg;
+  if (anim.mode === 'route' && anim.route) brg = bearingAlong(anim.route, d.a);
+  else brg = Number.isFinite(p?.heading) && (p.speed ?? 0) > 2 ? p.heading : (anim.bearing ?? 0);
+  if (anim.bearing == null) anim.bearing = brg;
+  const diff = ((brg - anim.bearing + 540) % 360) - 180;
+  anim.bearing = (anim.bearing + diff * Math.min(1, dt / 320) + 360) % 360;
+  if (anim.zoom == null) anim.zoom = anim.targetZoom;
+  anim.zoom += (anim.targetZoom - anim.zoom) * Math.min(1, dt / 1500);
+  meMarker.setLngLat(d.ll).setRotation(anim.bearing);
+  if (state.follow) map.jumpTo({ center: d.ll, bearing: anim.bearing, zoom: anim.zoom, pitch: 60, padding: navPadding() });
+  if (ts - anim.lastDraw > 200) { anim.lastDraw = ts; drawRoute(); } // afgelegde stuk van de lijn bijwerken
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') startAnim(); });
 function setFollow(on) { state.follow = on; $('locateBtn').classList.toggle('follow', on); }
 
 /* ---------- GPS ---------- */
@@ -1458,7 +1538,10 @@ function drawRoute() {
   const rt = state.route;
   if (!rt) { map.getSource('route')?.setData(EMPTY); map.getSource('jams')?.setData(EMPTY); return; }
   let coords = rt.coords;
-  if (state.navigating && state.pos) coords = [pt(state.pos), ...rt.coords.slice(state.idx + 1)];
+  if (state.navigating && anim.cur && anim.mode === 'route' && anim.route === rt) {
+    const at = pointAtAlong(rt, anim.curA);
+    coords = [at.ll, ...rt.coords.slice(at.i + 1)];
+  } else if (state.navigating && state.pos) coords = [pt(state.pos), ...rt.coords.slice(state.idx + 1)];
   map.getSource('route')?.setData({ type: 'Feature', geometry: { type: 'LineString', coordinates: coords }, properties: {} });
   map.getSource('jams')?.setData({ type: 'FeatureCollection', features: rt.traffic
     .filter((t) => t.to > state.idx && t.to > t.from)
@@ -1540,7 +1623,8 @@ function track() {
   camAhead(along);
   noteAhead(P);
   announce(step, dm);
-  drawRoute();
+  animFix(best.d <= tol, along);
+  if (!anim.running) drawRoute();
 
   if (!state.navStops.length && !state.viaPending && ((si === rt.steps.length - 1 && dm < 30 && remain < 60 && best.d < 60) || dist(P, pt(state.dest)) < 60 || (parked && dist(P, pt(state.dest)) < 400))) arrive();
 }
@@ -1659,6 +1743,7 @@ async function startNav() {
   if (!state.route) return;
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
+  Object.assign(anim, { mode: 'll', route: null, from: null, to: null, cur: null, bearing: null, zoom: null, lastFix: 0 });
   state.announced = new Set(); // nieuwe rit: alle afslagen, files en flitsers opnieuw melden
   state.offCount = 0; state.lastOffSpeech = 0; state.stillSince = 0;
   state.navStops = [...state.stops];

@@ -64,6 +64,16 @@ jobs:
           sleep 20
           xcrun simctl io "$UDID" screenshot results/3-navigatie.png
 
+          # Test 2b: video van het rijden op echte snelheid (vloeiendheid)
+          xcrun simctl terminate "$UDID" "$BID" || true
+          xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/truckroute/?demo=1&to=52.0500,5.2500&autostart=1"
+          sleep 30
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force results/rijden.mp4 &
+          RECPID=$!
+          sleep 10
+          kill -INT $RECPID || true
+          sleep 3
+
           # Test 3: zonder internetpagina (ingebouwde kopie)
           xcrun simctl terminate "$UDID" "$BID" || true
           xcrun simctl launch "$UDID" "$BID" -startURL "https://wishgod2.github.io/bestaat-niet-xyz/"
