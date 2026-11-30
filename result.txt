@@ -1,0 +1,38 @@
+== pdok-adres-filter
+status=200 tijd=0.511010
+   weg | Zwartewaterweg, Hasselt | POINT(6.0848595 52.58927769)
+   weg | Zwartewaterweg, Weert | POINT(5.75791454 51.24463889)
+   postcode | Zwartewaterweg, 6005SV Weert | POINT(5.75589804 51.24460567)
+   postcode | Zwartewaterweg, 8061RJ Hasselt | POINT(6.08574321 52.58939823)
+   adres | Zwartewaterweg 2T-1, Weert | POINT(5.76171482 51.2448124)
+   adres | Zwartewaterweg 2, Hasselt | POINT(6.08509795 52.58945602)
+== pdok-adres-only
+status=200 tijd=0.497810
+   adres | Zwartewaterweg 2T-1, Weert | POINT(5.76171482 51.2448124)
+   adres | Zwartewaterweg 2, Hasselt | POINT(6.08509795 52.58945602)
+   adres | Zwartewaterweg 1, 6005SV Weert | POINT(5.75589804 51.24460567)
+   adres | Zwartewaterweg 4, 8061RJ Hasselt | POINT(6.0852773 52.58935755)
+   adres | Zwartewaterweg 6, 8061RJ Hasselt | POINT(6.08620913 52.5894389)
+   adres | 13 septemberstraat 13, 6226CK Maastricht | POINT(5.72216786 50.84642853)
+== pdok-straat-weert
+status=200 tijd=0.454498
+   adres | Zwartewaterweg 1, 6005SV Weert | POINT(5.75589804 51.24460567)
+   adres | Zwartewaterweg 2T-1, Weert | POINT(5.76171482 51.2448124)
+== pdok-weg
+status=200 tijd=0.461312
+   weg | Zwartewaterweg, Hasselt | POINT(6.0848595 52.58927769)
+   weg | Zwartewaterweg, Weert | POINT(5.75791454 51.24463889)
+== photon
+status=200 tijd=1.158777
+   None Zwartwaterweg 13 5916 RB Venlo [6.1801491, 51.3960878]
+   None Zwartwaterweg 13 2330 Merksplas [4.8507234, 51.3971757]
+   None Zwartwatersweg 13 9402 SK Assen [6.5652185, 53.0050403]
+   None Zwartwatersweg 33 13 9402 LJ Assen [6.5641764, 53.0050686]
+== photon-weert
+status=200 tijd=0.850632
+   Zwartewaterweg None None 6005 SV Weert [5.7575114, 51.2445921]
+   Zwartewaterweg None None 6005 SV Weert [5.7538156, 51.2440635]
+   None Weerterveldstraat 13 6001 VE Weert [5.69687, 51.2515396]
+   None Weerterbeekweg 13 6001 VH Weert [5.6958744, 51.2514155]
+   None Weerterbroekplantsoen 13 6231 DT Meerssen [5.7434438, 50.8875008]
+   None Weerterveld 13 6231 NC Meerssen [5.7371654, 50.8882547]
