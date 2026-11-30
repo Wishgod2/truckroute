@@ -374,3 +374,10 @@ body.navigating .sheet-card > [hidden] { display: none !important; }
 .opt-drive small { font-size: 12px; font-weight: 500; color: var(--muted); }
 .opt-drive .btn { flex: none; min-height: 36px; padding: 0 12px; font-size: 14px; }
 body.navigating .dest-note { grid-column: 1 / -1; margin-top: 2px; }
+
+/* Afsluiting: klein verbodsbord in plaats van tekst */
+.jam-closed { width: 20px; height: 20px; border-radius: 50%; background: #c8102e; border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); position: relative; cursor: pointer; }
+.jam-closed::after { content: ""; position: absolute; left: 4px; right: 4px; top: 50%; height: 3px; margin-top: -1.5px; background: #fff; border-radius: 1px; }
+.jam-closed.on-route { width: 26px; height: 26px; }
+.jam-closed.on-route::after { left: 5px; right: 5px; height: 4px; margin-top: -2px; }
+.jam-pill.on-route { outline: 3px solid var(--route); outline-offset: 0; }

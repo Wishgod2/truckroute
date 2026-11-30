@@ -503,7 +503,7 @@ const INC = { data: null, bbox: null, last: 0, markers: [], timer: null, busy: f
 const INC_TEXT = { 1: 'Ongeval', 2: 'Mist', 3: 'Gevaarlijke situatie', 4: 'Regen', 5: 'Gladheid', 6: 'File', 7: 'Rijstrook dicht',
   8: 'Weg afgesloten', 9: 'Wegwerkzaamheden', 10: 'Harde wind', 11: 'Wateroverlast', 14: 'Pechgeval' };
 function clearIncidents() {
-  INC.markers.forEach((m) => m.remove()); INC.markers = []; INC.data = null; INC.bbox = null;
+  INC.markers.forEach((m) => m.remove()); INC.markers = []; INC.data = null; INC.bbox = null; INC.items = [];
   map.getSource('incidents')?.setData(EMPTY);
 }
 async function loadIncidents(force = false) {
@@ -531,34 +531,78 @@ async function loadIncidents(force = false) {
   finally { INC.busy = false; }
 }
 function renderIncidents(list) {
-  INC.markers.forEach((m) => m.remove()); INC.markers = [];
   const feats = [];
+  INC.items = [];
   for (const inc of list) {
     const p = inc.properties || {}, g = inc.geometry || {};
     const mag = p.magnitudeOfDelay ?? 0, cat = p.iconCategory ?? 0, delay = p.delay || 0;
-    if (g.type === 'LineString' && g.coordinates?.length > 1) feats.push({ type: 'Feature', geometry: g, properties: { mag, cat, delay } });
+    const coords = g.type === 'LineString' ? g.coordinates : g.coordinates ? [g.coordinates] : [];
+    if (g.type === 'LineString' && coords.length > 1) feats.push({ type: 'Feature', geometry: g, properties: { mag, cat, delay } });
     if (delay < 60 && cat !== 8) continue;
-    const coords = g.type === 'LineString' ? g.coordinates : [g.coordinates];
     const mid = coords[Math.floor(coords.length / 2)];
     if (!mid) continue;
-    const el = document.createElement('div');
-    el.className = `jam-pill ${cat === 8 ? 'closed' : `m${Math.min(3, Math.max(1, mag))}`}`;
-    el.textContent = cat === 8 ? 'Dicht' : `+${Math.round(delay / 60)} min`;
-    const box = document.createElement('div'); box.className = 'pop';
-    const h = document.createElement('h3'); h.textContent = p.events?.[0]?.description || INC_TEXT[cat] || 'Verkeersmelding'; box.append(h);
-    const lines = [];
-    if (p.roadNumbers?.length) lines.push(p.roadNumbers.join(', '));
-    if (p.from || p.to) lines.push([p.from, p.to].filter(Boolean).join(' → '));
-    if (p.length) lines.push(`Lengte: ${fmtDist(p.length)}`);
-    if (delay) lines.push(`Vertraging: ${fmtMin(delay)}`);
-    for (const l of lines) { const e = document.createElement('p'); e.textContent = l; box.append(e); }
-    INC.markers.push(new maplibregl.Marker({ element: el }).setLngLat(mid)
-      .setPopup(new maplibregl.Popup({ offset: 14, maxWidth: '280px' }).setDOMContent(box)).addTo(map));
-    if (INC.markers.length >= 80) break;
+    INC.items.push({ p, mag, cat, delay, coords, mid, len: p.length || 0 });
   }
   INC.data = { type: 'FeatureCollection', features: feats };
   map.getSource('incidents')?.setData(INC.data);
+  markIncidentsOnRoute();
+  placeIncidentLabels();
 }
+// Ligt de melding op de huidige route? (binnen 40 m van de routelijn)
+function markIncidentsOnRoute() {
+  const rt = state.route;
+  for (const it of INC.items || []) {
+    it.onRoute = false;
+    if (!rt) continue;
+    const sample = it.coords.filter((_, k) => k % Math.max(1, Math.floor(it.coords.length / 6)) === 0).slice(0, 8);
+    outer: for (const c of sample) {
+      for (let i = 0; i < rt.coords.length - 1; i++) {
+        const a = rt.coords[i];
+        if (Math.abs(a[1] - c[1]) > 0.02 || Math.abs(a[0] - c[0]) > 0.03) continue;
+        if (project(c, a, rt.coords[i + 1]).d < 40) { it.onRoute = true; break outer; }
+      }
+    }
+  }
+}
+// Labels kiezen: belangrijkste eerst, niets dat elkaar overlapt, minder bij uitzoomen.
+function placeIncidentLabels() {
+  INC.markers.forEach((m) => m.remove()); INC.markers = [];
+  const z = map.getZoom();
+  const prio = (it) => (it.onRoute ? 1e6 : 0) + (it.cat === 8 ? it.len : it.delay * 10);
+  const cands = (INC.items || []).filter((it) => {
+    if (it.onRoute) return true;
+    if (z < 11) return false; // uitgezoomd: alleen wat op je route ligt
+    if (it.cat === 8) return it.len >= 1000 || z >= 16; // kleine afsluiting naast de route: alleen de streep
+    return it.delay >= 300 || z >= 13; // file naast de route: pas bij flinke vertraging of ingezoomd
+  }).sort((a, b) => prio(b) - prio(a));
+  const kept = [];
+  for (const it of cands) {
+    const px = map.project(it.mid);
+    if (kept.some((q) => Math.hypot(q.x - px.x, q.y - px.y) < (it.cat === 8 ? 40 : 70))) continue;
+    kept.push(px);
+    const el = document.createElement('div');
+    if (it.cat === 8) {
+      el.className = `jam-closed${it.onRoute ? ' on-route' : ''}`;
+      el.setAttribute('aria-label', 'Weg afgesloten');
+    } else {
+      el.className = `jam-pill m${Math.min(3, Math.max(1, it.mag))}${it.onRoute ? ' on-route' : ''}`;
+      el.textContent = `+${Math.round(it.delay / 60)} min`;
+    }
+    const box = document.createElement('div'); box.className = 'pop';
+    const h = document.createElement('h3'); h.textContent = it.p.events?.[0]?.description || INC_TEXT[it.cat] || 'Verkeersmelding'; box.append(h);
+    const lines = [];
+    if (it.onRoute) lines.push('Ligt op je route');
+    if (it.p.roadNumbers?.length) lines.push(it.p.roadNumbers.join(', '));
+    if (it.p.from || it.p.to) lines.push([it.p.from, it.p.to].filter(Boolean).join(' → '));
+    if (it.len) lines.push(`Lengte: ${fmtDist(it.len)}`);
+    if (it.delay) lines.push(`Vertraging: ${fmtMin(it.delay)}`);
+    for (const l of lines) { const e = document.createElement('p'); e.textContent = l; box.append(e); }
+    INC.markers.push(new maplibregl.Marker({ element: el }).setLngLat(it.mid)
+      .setPopup(new maplibregl.Popup({ offset: 14, maxWidth: '280px' }).setDOMContent(box)).addTo(map));
+    if (INC.markers.length >= 25) break;
+  }
+}
+map.on('zoomend', () => { if (INC.items?.length && !state.navigating) placeIncidentLabels(); });
 map.on('moveend', () => loadIncidents());
 setInterval(() => { if (document.visibilityState === 'visible') loadIncidents(true); }, 180000);
 
@@ -1531,6 +1575,7 @@ function setRoute(rt) {
   $('routeNote').textContent = notes.length ? `Let op: route ${notes.join(' en ')}.` : '';
   if (state.poiOn && !state.navigating) loadPois();
   if (cfg.cams) { if (CAM.list.length && CAM.loadedFor?.startsWith('route')) { CAM.loadedFor = null; } loadCams().then(matchCamsToRoute); }
+  if (INC.items?.length) { markIncidentsOnRoute(); placeIncidentLabels(); }
   if (AUTO_START && !autoDone && !state.navigating) { autoDone = true; setTimeout(startNav, 1500); }
   if (params.has('look') && !autoDone) { autoDone = true; setTimeout(() => $('lookBtn').click(), 1500); }
 }
@@ -1789,6 +1834,7 @@ function stopNav(clear = false) {
 }
 function clearAll() {
   state.dest = null; state.route = null; state.routes = []; state.pendingRoute = false;
+  if (INC.items?.length) { markIncidentsOnRoute(); setTimeout(placeIncidentLabels, 0); }
   state.stops = []; state.addingStop = false; renderStops();
   if (cfg.cams) { clearCams(); loadCams(); }
   document.body.classList.remove('sheet-min');
