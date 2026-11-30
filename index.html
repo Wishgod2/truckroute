@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -79,7 +79,7 @@
 <!-- Knoppen rechts: kaartopties en mijn positie -->
 <div id="fabs">
   <div id="optPanel" class="opt-panel" hidden>
-    <div class="opt-head"><b>Kaart en meldingen</b>
+    <div class="opt-head"><b>Opties en instellingen</b>
       <button type="button" id="optClose" class="mini" aria-label="Sluiten"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg></button>
     </div>
     <button type="button" id="satBtn" class="opt-row"><span>Satellietbeeld</span><i class="sw" aria-hidden="true"></i></button>
@@ -95,8 +95,11 @@
     <button type="button" id="truckChip" class="opt-truck"></button>
     <button type="button" id="moreSettings" class="btn small opt-more">Alle instellingen</button>
   </div>
-  <button id="layersBtn" class="fab" aria-label="Kaartopties" aria-expanded="false" aria-controls="optPanel" title="Kaartopties">
-    <svg viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  <button id="layersBtn" class="fab" aria-label="Opties en instellingen" aria-expanded="false" aria-controls="optPanel" title="Opties en instellingen">
+    <svg viewBox="0 0 24 24"><path d="M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 13.5a7.6 7.6 0 0 0 0-3l2-1.6-2-3.4-2.4 1a7.5 7.5 0 0 0-2.6-1.5L14 2.5h-4l-.4 2.5A7.5 7.5 0 0 0 7 6.5l-2.4-1-2 3.4 2 1.6a7.6 7.6 0 0 0 0 3l-2 1.6 2 3.4 2.4-1a7.5 7.5 0 0 0 2.6 1.5l.4 2.5h4l.4-2.5a7.5 7.5 0 0 0 2.6-1.5l2.4 1 2-3.4z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+  </button>
+  <button id="overviewBtn" class="fab nav-only" aria-label="Route-overzicht en alternatieven" title="Route-overzicht">
+    <svg viewBox="0 0 24 24"><path d="M5 19c3-1 3-6 7-7s4-6 7-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="5" cy="19" r="2.2" fill="currentColor"/><circle cx="19" cy="5" r="2.2" fill="currentColor"/></svg>
   </button>
   <div class="zoompill" role="group" aria-label="Hoogte boven je vrachtwagen">
     <button type="button" id="zoomIn" aria-label="Dichterbij (lager)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
@@ -125,6 +128,7 @@
     </div>
     <div class="traffic-line" id="trafficLine" hidden></div>
     <div id="driveLine" class="drive-line" hidden></div>
+    <div id="navAlts" class="nav-alts" hidden></div>
     <div id="stopLine" class="stop-line" hidden>
       <span id="stopLineText"></span>
       <button type="button" id="skipStopBtn" class="btn small">Overslaan</button>
@@ -295,6 +299,10 @@
 </dialog>
 
 <div id="toast" role="status" aria-live="polite" hidden></div>
+<button type="button" id="resumeBtn" class="resume" hidden>
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
+  Terug naar navigatie
+</button>
 <div id="actToast" role="status" aria-live="polite" hidden><span id="actText"></span><button type="button" id="actBtn" class="btn small"></button></div>
 <div id="pinBar" hidden>
   <b>Sleep de pin naar de inrit of silo</b>
@@ -335,6 +343,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>

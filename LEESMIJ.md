@@ -64,6 +64,14 @@ op basis van snelwegkilometers per land.
   truckparking op je route. "Pauze gehad" in Kaartopties zet de teller terug. De tachograaf blijft leidend.
 - **Tussenstop overslaan:** tijdens het navigeren onderin bij "Naar stop 1 van 3".
 
+## Tijdens het navigeren
+- **Tandwiel** rechts: opties en alle instellingen. Pas je iets aan dat de route beïnvloedt (gewicht, hoogte,
+  tol), dan rekent de app de route meteen opnieuw.
+- **Rondkijken:** schuif of zoom met je vinger. Met "Terug naar navigatie" (of na 25 s vanzelf) volgt de kaart weer.
+- **Route-overzicht** (knop met de lijn): de hele resterende route van boven, met alternatieven vanaf je
+  huidige positie en het tijdsverschil. Tik er een aan om over die route verder te rijden.
+- **+ en −**: hoe hoog je boven je vrachtwagen kijkt.
+
 ## Belangrijk
 - Routes komen van de gratis Valhalla-server van OpenStreetMap (FOSSGIS). Die gegevens zijn niet altijd compleet: volg altijd de verkeersborden.
 - Zet je de app op de achtergrond of gaat het scherm uit, dan stopt de navigatie. Houd de app open (het scherm blijft zelf aan tijdens het navigeren).

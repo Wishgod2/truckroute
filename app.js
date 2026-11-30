@@ -473,7 +473,8 @@ function addRouteLayers() {
 }
 map.on('click', 'route-alts-hit', (e) => {
   const i = e.features?.[0]?.properties?.i;
-  if (i != null && !state.navigating) selectRoute(Number(i));
+  if (i == null) return;
+  if (state.navigating) { if (state.overview) pickNavAlt(Number(i)); } else selectRoute(Number(i));
 });
 map.on('mouseenter', 'route-alts-hit', () => { map.getCanvas().style.cursor = 'pointer'; });
 map.on('mouseleave', 'route-alts-hit', () => { map.getCanvas().style.cursor = ''; });
@@ -645,6 +646,49 @@ function camera(instant = false) {
   }
 }
 map.on('dragstart', () => setFollow(false));
+['zoomstart', 'rotatestart', 'pitchstart'].forEach((ev) => map.on(ev, (e) => { if (e.originalEvent && state.navigating) setFollow(false); }));
+// Aanraken tijdens navigeren: meteen stoppen met volgen, anders breekt het meebewegen je vinger af.
+// Alleen getikt (niet bewogen)? Dan gewoon verder volgen.
+const touchLook = { active: false, moved: false, x: 0, y: 0 };
+function lookStart(x, y) {
+  if (!state.navigating || !state.follow) return;
+  Object.assign(touchLook, { active: true, moved: false, x, y });
+  state.follow = false; // stil pauzeren; knop pas tonen als je echt beweegt
+}
+function lookMove(x, y, multi) {
+  if (!touchLook.active || touchLook.moved) return;
+  if (multi || Math.hypot(x - touchLook.x, y - touchLook.y) > 8) { touchLook.moved = true; state.follow = true; setFollow(false); }
+}
+function lookEnd() {
+  if (!touchLook.active) return;
+  touchLook.active = false;
+  if (!touchLook.moved && state.navigating) state.follow = true;
+}
+const cont = map.getCanvasContainer();
+cont.addEventListener('touchstart', (e) => lookStart(e.touches[0].clientX, e.touches[0].clientY), { passive: true, capture: true });
+cont.addEventListener('touchmove', (e) => lookMove(e.touches[0].clientX, e.touches[0].clientY, e.touches.length > 1), { passive: true, capture: true });
+cont.addEventListener('touchend', lookEnd, { capture: true });
+cont.addEventListener('touchcancel', lookEnd, { capture: true });
+cont.addEventListener('mousedown', (e) => lookStart(e.clientX, e.clientY), { capture: true });
+addEventListener('mousemove', (e) => { if (e.buttons) lookMove(e.clientX, e.clientY, false); });
+addEventListener('mouseup', lookEnd);
+cont.addEventListener('wheel', () => { if (state.navigating && state.follow) setFollow(false); }, { passive: true, capture: true });
+let lookTimer = null, lookAt = 0;
+map.on('move', (e) => { if (e.originalEvent) lookAt = Date.now(); });
+function lookAround() {
+  // Tijdens navigeren: knop tonen en na 25 s zonder aanraken vanzelf terug (niet in het overzicht).
+  clearInterval(lookTimer);
+  lookAt = Date.now();
+  lookTimer = setInterval(() => {
+    if (!state.navigating || state.follow) { clearInterval(lookTimer); return; }
+    if (!state.overview && Date.now() - lookAt > 25000) resumeNav();
+  }, 1000);
+}
+function resumeNav() {
+  closeOverview(false);
+  setFollow(true);
+  anim.zoomFast = true;
+}
 
 /* ---------- Vloeiende beweging tijdens navigeren ----------
    GPS geeft ongeveer 1 positie per seconde. Tussen twee posities schuift de pijl elk beeldje
@@ -737,7 +781,13 @@ function frame(ts) {
   if (ts - anim.lastDraw > 200) { anim.lastDraw = ts; drawRoute(); } // afgelegde stuk van de lijn bijwerken
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') startAnim(); });
-function setFollow(on) { state.follow = on; $('locateBtn').classList.toggle('follow', on); }
+function setFollow(on) {
+  const was = state.follow;
+  state.follow = on; $('locateBtn').classList.toggle('follow', on);
+  $('resumeBtn').hidden = on || !state.navigating;
+  if (!on && was && state.navigating) lookAround();
+}
+$('resumeBtn').addEventListener('click', () => resumeNav());
 function navZoomBy(d) {
   cfg.navZoom = Math.max(-3, Math.min(2, (cfg.navZoom || 0) + d)); saveCfg();
   anim.targetZoom = anim.baseZoom + cfg.navZoom; anim.zoomFast = true;
@@ -1848,6 +1898,7 @@ async function startNav() {
 function stopNav(clear = false) {
   state.navigating = false; state.viaPending = false;
   native({ type: 'nav', on: false });
+  closeOverview(false); $('resumeBtn').hidden = true;
   setTimeout(() => { renderStopLine(); renderDrive(); }, 0);
   setTimeout(syncSheetHeight, 50);
   document.body.classList.remove('navigating');
@@ -2226,7 +2277,11 @@ function fillForm(v) {
   FIELDS.forEach((k) => { $(k).value = v[k]; });
   $('hz').checked = !!v.hz; $('toll').checked = !!v.toll; $('ferry').checked = !!v.ferry;
 }
+const ROUTE_KEYS = ['h', 'w', 'l', 'wt', 'ax', 'hz', 'toll', 'ferry', 'emptyWt', 'emptyAx', 'axles', 'maxSpeed', 'emission', 'adrTunnel', 'ttKey'];
+let routeKeyAtOpen = '';
+const routeKey = () => JSON.stringify(ROUTE_KEYS.map((k) => cfg[k]));
 function openSettings(focusKey = false) {
+  routeKeyAtOpen = routeKey();
   fillForm(cfg); $('ttKey').value = cfg.ttKey; $('keyStatus').textContent = ''; $('keyStatus').className = 'keystatus';
   $('settings').showModal();
   if (focusKey) { $('settings').querySelector('details').open = true; $('ttKey').scrollIntoView({ block: 'center' }); }
@@ -2274,6 +2329,7 @@ $('settings').addEventListener('close', () => {
   if (keyChanged) applyTrafficLayer();
   toast(keyChanged && hasLive() ? 'Opgeslagen. Live verkeer staat aan.' : 'Instellingen opgeslagen');
   if (state.dest && !state.navigating) planRoute();
+  else if (state.navigating && routeKey() !== routeKeyAtOpen) { state.lastReroute = 0; reroute('poi'); toast('Instellingen gewijzigd: route opnieuw berekend.'); }
 });
 $('resetTolls').addEventListener('click', () => {
   for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = TOLL_DEFAULTS[c];
@@ -2376,6 +2432,72 @@ $('clearTiles').addEventListener('click', async () => {
 });
 addEventListener('offline', () => toast('Geen internet. Opgeslagen kaarten blijven werken; een nieuwe route berekenen kan pas weer met internet.', 6000));
 addEventListener('online', () => toast('Weer verbonden met internet.'));
+
+/* ---------- Route-overzicht en alternatieven tijdens het rijden ---------- */
+async function openOverview() {
+  if (!state.navigating || !state.route) return;
+  state.overview = true;
+  $('overviewBtn').classList.add('on');
+  setFollow(false);
+  const rt = state.route, rest = rt.coords.slice(Math.max(0, state.idx));
+  const b = new maplibregl.LngLatBounds(rest[0], rest[0]);
+  rest.forEach((c) => b.extend(c));
+  const top = $('navBar').getBoundingClientRect().bottom + 16;
+  const fit = (bb) => map.fitBounds(bb, { padding: { top, bottom: $('sheet').getBoundingClientRect().height + 20, left: 30, right: 80 }, bearing: 0, maxZoom: 15, duration: 900 });
+  map.jumpTo({ pitch: 0, bearing: 0, padding: { top: 0, bottom: 0, left: 0, right: 0 } }); // recht van boven
+  fit(b);
+  // Alternatieven vanaf je huidige positie (alleen zonder tussenstops)
+  const box = $('navAlts');
+  box.hidden = false; box.replaceChildren();
+  const head = document.createElement('div'); head.className = 'na-head';
+  head.textContent = state.navStops.length ? 'Overzicht van je route' : 'Alternatieven zoeken…';
+  box.append(head);
+  setTimeout(syncSheetHeight, 0);
+  if (state.navStops.length || state.viaPending) return;
+  try {
+    const p = state.pos;
+    const routes = await fetchRoutes([pt(p), pt(state.dest)], (p.speed ?? 0) > 3 ? p.heading : null, true);
+    if (!state.overview) return;
+    const curLeft = timeLeft(rt, state.along), curRemain = rt.total - state.along;
+    const others = routes.filter((r) => Math.abs(r.total - curRemain) > Math.max(400, curRemain * 0.03));
+    state.navAlts = others.slice(0, 2);
+    labelRoutes([...state.navAlts]);
+    head.textContent = state.navAlts.length ? 'Kies een andere route' : 'Geen andere routes gevonden';
+    const row = (label, time, diff, cls, onPick) => {
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = `nav-alt${cls ? ` ${cls}` : ''}`;
+      const t = document.createElement('b'); t.textContent = fmtDur(time);
+      const sp = document.createElement('span'); sp.textContent = label;
+      const em = document.createElement('em');
+      if (diff == null) em.textContent = 'huidige route';
+      else { em.textContent = diff < 0 ? `${fmtMin(-diff)} sneller` : `+${fmtMin(diff)}`; em.className = diff < 0 ? 'faster' : 'slower'; }
+      btn.append(t, sp, em);
+      if (onPick) btn.addEventListener('click', onPick);
+      box.append(btn);
+    };
+    row('Zoals je nu rijdt', curLeft, null, 'cur', () => closeOverview(true));
+    state.navAlts.forEach((r, i) => row(`${r.via || `Route ${i + 2}`} · ${fmtDist(r.total)}`, r.time, r.time - curLeft, '', () => pickNavAlt(i)));
+    map.getSource('alts')?.setData({ type: 'FeatureCollection', features: state.navAlts.map((r, i) => ({ type: 'Feature', properties: { i }, geometry: { type: 'LineString', coordinates: r.coords } })) });
+    if (state.navAlts.length) { const bb = new maplibregl.LngLatBounds(rest[0], rest[0]); [rest, ...state.navAlts.map((r) => r.coords)].forEach((cs) => cs.forEach((c) => bb.extend(c))); fit(bb); }
+    setTimeout(syncSheetHeight, 0);
+  } catch { head.textContent = 'Alternatieven zoeken lukte niet.'; }
+}
+function pickNavAlt(i) {
+  const r = state.navAlts?.[i]; if (!r) return;
+  setRoute(r);
+  toast(`Je rijdt nu ${r.via || 'een andere route'}.`);
+  speak('Nieuwe route gekozen.', false, 'info');
+  closeOverview(true);
+}
+function closeOverview(resume) {
+  if (!state.overview) { if (resume) { setFollow(true); anim.zoomFast = true; } return; }
+  state.overview = false; state.navAlts = [];
+  $('overviewBtn').classList.remove('on');
+  $('navAlts').hidden = true;
+  map.getSource('alts')?.setData(EMPTY);
+  setTimeout(syncSheetHeight, 0);
+  if (resume) { setFollow(true); anim.zoomFast = true; }
+}
+$('overviewBtn').addEventListener('click', () => (state.overview ? closeOverview(true) : openOverview()));
 
 /* ---------- Tussenstop overslaan en klantnotities onderweg ---------- */
 function renderStopLine() {
