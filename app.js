@@ -2048,10 +2048,41 @@ $('locateBtn').addEventListener('click', () => {
   if (!state.pos) { gpsHelp(); return; }
   setFollow(true); camera();
 });
+let safeTopPx = null;
+function safeTop() {
+  if (safeTopPx == null) {
+    const probe = document.createElement('div');
+    probe.style.cssText = 'position:fixed;top:0;height:env(safe-area-inset-top,0px);visibility:hidden';
+    document.body.append(probe); safeTopPx = probe.getBoundingClientRect().height; probe.remove();
+  }
+  return safeTopPx;
+}
+function fitPanel() {
+  const panel = $('optPanel'); if (panel.hidden) return;
+  const z = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-zoom')) || 1;
+  const fabTop = $('layersBtn').getBoundingClientRect().top;
+  // Genoeg ruimte boven de knop? Dan daar. Anders links naast de knoppen, over de volle hoogte.
+  const above = fabTop - safeTop() - 20;
+  const side = above < 360;
+  panel.classList.toggle('side', side);
+  const fabsBottom = $('fabs').getBoundingClientRect().bottom;
+  const avail = Math.max(160, side ? fabsBottom - safeTop() - 10 : above);
+  panel.style.maxHeight = `${Math.floor(avail / z)}px`;
+  // Nameten: komt de bovenkant toch boven het scherm uit (bijv. bij grote tekst), dan korter maken.
+  for (let k = 0; k < 2; k++) {
+    const r = panel.getBoundingClientRect();
+    const over = safeTop() + 10 - r.top;
+    if (over <= 0) break;
+    const scale = r.height / (panel.offsetHeight || r.height) || 1;
+    panel.style.maxHeight = `${Math.max(120, Math.floor(parseFloat(panel.style.maxHeight) - over / scale))}px`;
+  }
+}
 function setPanel(open) {
   $('optPanel').hidden = !open;
   $('layersBtn').setAttribute('aria-expanded', String(open));
+  if (open) { $('optPanel').scrollTop = 0; fitPanel(); }
 }
+addEventListener('resize', fitPanel);
 $('layersBtn').addEventListener('click', () => setPanel($('optPanel').hidden));
 $('optClose').addEventListener('click', () => setPanel(false));
 $('moreSettings').addEventListener('click', () => { setPanel(false); openSettings(); });
@@ -2280,11 +2311,31 @@ function fillForm(v) {
 const ROUTE_KEYS = ['h', 'w', 'l', 'wt', 'ax', 'hz', 'toll', 'ferry', 'emptyWt', 'emptyAx', 'axles', 'maxSpeed', 'emission', 'adrTunnel', 'ttKey'];
 let routeKeyAtOpen = '';
 const routeKey = () => JSON.stringify(ROUTE_KEYS.map((k) => cfg[k]));
+// Korte samenvatting onder elke kop, zodat je ziet wat er ingesteld is zonder open te klappen.
+function renderSecSums() {
+  const set = (k, t) => { const e = $(`sum-${k}`); if (e) e.textContent = t; };
+  set('truck', `${nl(cfg.h, 2)} m hoog · ${nl(cfg.wt)} t (leeg ${nl(cfg.emptyWt)} t) · ${nl(cfg.l)} m · ${cfg.axles} assen · max ${cfg.maxSpeed} km/u${cfg.hz ? ' · ADR' : ''}`);
+  set('live', hasLive() ? 'Aan (TomTom-sleutel ingevuld)' : 'Uit: vul een gratis TomTom-sleutel in');
+  set('look', `${{ auto: 'Automatisch', light: 'Licht', dark: 'Donker' }[cfg.theme]} · ${cfg.accent} · tekst ${{ klein: 'klein', normaal: 'normaal', groot: 'groot', xl: 'extra groot' }[cfg.textSize]}`);
+  set('drive', cfg.driveTimer ? `Teller aan · ${fmtHM(DRV.driven)} van 4:30` : 'Teller uit');
+  set('cam', cfg.camsAbroad ? 'Ook in DE, FR en CH' : 'Alleen waar het mag');
+  set('offline', `${(tileCount || 0).toLocaleString('nl-NL')} kaartstukjes opgeslagen${cfg.autoOffline ? ' · route automatisch' : ''}`);
+  set('cost', `${nl(cfg.fuelUse)} l/100 km · € ${nl(cfg.fuelPrice, 2)} per liter`);
+}
+function openSection(key, scroll = true) {
+  const sec = document.querySelector(`#settings .sec[data-sec="${key}"]`);
+  if (!sec) return;
+  sec.open = true;
+  if (scroll) setTimeout(() => sec.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+}
 function openSettings(focusKey = false) {
   routeKeyAtOpen = routeKey();
   fillForm(cfg); $('ttKey').value = cfg.ttKey; $('keyStatus').textContent = ''; $('keyStatus').className = 'keystatus';
+  document.querySelectorAll('#settings .sec').forEach((d) => { d.open = false; });
+  renderSecSums();
   $('settings').showModal();
-  if (focusKey) { $('settings').querySelector('details').open = true; $('ttKey').scrollIntoView({ block: 'center' }); }
+  $('settings').scrollTop = 0;
+  if (focusKey) { openSection('live'); $('settings').querySelector('.sec[data-sec="live"] details.howto').open = true; }
 }
 $('settingsBtn').addEventListener('click', () => openSettings());
 $('hz').addEventListener('change', () => { $('adrRow').hidden = !$('hz').checked; });
@@ -2335,7 +2386,7 @@ $('resetTolls').addEventListener('click', () => {
   for (const c of Object.keys(TOLL_COUNTRIES)) $(`toll-${c}`).value = TOLL_DEFAULTS[c];
 });
 $('costLine').addEventListener('click', () => {
-  openSettings(); const sec = $('costSection'); sec.scrollIntoView({ block: 'start' });
+  openSettings(); openSection('cost');
 });
 
 /* ---------- Offline kaarten opslaan ---------- */

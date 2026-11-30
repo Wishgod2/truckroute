@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=16">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -166,7 +166,9 @@
       <h2 class="dlg-title">Instellingen</h2>
       <button value="ok" class="dlg-save">Opslaan</button>
     </div>
-    <h3 class="first">Mijn vrachtwagen</h3>
+    <details class="sec" data-sec="truck">
+      <summary><span class="sec-title">Mijn vrachtwagen</span><span class="sec-sum" id="sum-truck"></span></summary>
+      <div class="sec-body">
     <p class="hint">De route vermijdt wegen, bruggen en tunnels die niet passen bij deze maten.</p>
     <div class="presets">
       <button type="button" data-p="trekker">Trekker-oplegger</button>
@@ -202,8 +204,11 @@
       <label><input id="ferry" type="checkbox"> Veerponten vermijden</label>
     </div>
     <p class="hint small-note">Milieuzones (bij Euro V of ouder) en de ADR-tunnelcategorie worden alleen meegenomen met live verkeer (TomTom-sleutel). De maximale snelheid geldt altijd.</p>
-
-    <h3>Live verkeer</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="live">
+      <summary><span class="sec-title">Live verkeer</span><span class="sec-sum" id="sum-live"></span></summary>
+      <div class="sec-body">
     <p class="hint">Voor files, vertraging, rijstrookadvies en maximumsnelheden gebruikt de app TomTom. Daarvoor heb je een gratis sleutel nodig (2.500 routes per dag, zonder creditcard).</p>
     <label class="keyfield" for="ttKey">TomTom-sleutel
       <input id="ttKey" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Plak hier je sleutel">
@@ -222,8 +227,11 @@
       </ol>
       <p>De sleutel blijft alleen op deze iPhone bewaard.</p>
     </details>
-
-    <h3 id="lookSection">Weergave</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="look" id="lookSection">
+      <summary><span class="sec-title">Weergave</span><span class="sec-sum" id="sum-look"></span></summary>
+      <div class="sec-body">
     <div class="sublabel">Thema</div>
     <div class="seg" role="radiogroup" aria-label="Thema">
       <label><input type="radio" name="theme" value="auto"><span>Automatisch</span></label>
@@ -251,21 +259,30 @@
       <label><input type="radio" name="font" value="iphone"><span style="font-family:-apple-system,system-ui,sans-serif">iPhone</span></label>
       <label><input type="radio" name="font" value="leesbaar"><span style="font-family:'Atkinson Hyperlegible',sans-serif">Extra leesbaar</span></label>
     </div>
-
-    <h3 id="driveSection">Rijtijden</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="drive" id="driveSection">
+      <summary><span class="sec-title">Rijtijden</span><span class="sec-sum" id="sum-drive"></span></summary>
+      <div class="sec-body">
     <p class="hint">Telt je rijtijd mee zolang de app openstaat, en waarschuwt rond 4 uur rijden met de dichtstbijzijnde truckparking. Een pauze van 45 minuten (of 15 + 30) zet de teller terug. Je tachograaf blijft leidend.</p>
     <div class="checks">
       <label><input id="driveTimer" type="checkbox"> Rijtijdenteller aan</label>
     </div>
-
-    <h3 id="camSection">Flitsers</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="cam" id="camSection">
+      <summary><span class="sec-title">Flitsers</span><span class="sec-sum" id="sum-cam"></span></summary>
+      <div class="sec-body">
     <p class="hint">Vaste flitsers uit OpenStreetMap, met een gesproken melding tijdens het navigeren. Aan- en uitzetten doe je via Kaartopties.</p>
     <div class="checks">
       <label><input id="camsAbroad" type="checkbox"> Ook melden in Duitsland, Frankrijk en Zwitserland</label>
     </div>
     <p class="hint warn">In deze landen is een flitserwaarschuwing tijdens het rijden verboden voor de bestuurder. In Duitsland is de boete € 75 en een punt in Flensburg; in Frankrijk en Zwitserland zijn de straffen hoger. Je zet dit op eigen risico aan.</p>
-
-    <h3 id="offlineSection">Offline kaarten</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="offline" id="offlineSection">
+      <summary><span class="sec-title">Offline kaarten</span><span class="sec-sum" id="sum-offline"></span></summary>
+      <div class="sec-body">
     <p class="hint">Sla de kaart op je telefoon op voor plekken zonder bereik. Kaarten die je al bekeken hebt, worden ook bewaard. Een nieuwe route berekenen kan alleen met internet.</p>
     <div class="offline-btns">
       <button type="button" id="dlRoute" class="btn small">Kaart van mijn route opslaan</button>
@@ -276,8 +293,11 @@
     </div>
     <p id="offlineStatus" class="keystatus offline-status"></p>
     <button type="button" id="clearTiles" class="btn small danger">Offline kaarten wissen</button>
-
-    <h3 id="costSection">Kosten</h3>
+      </div>
+    </details>
+    <details class="sec" data-sec="cost" id="costSection">
+      <summary><span class="sec-title">Kosten</span><span class="sec-sum" id="sum-cost"></span></summary>
+      <div class="sec-body">
     <p class="hint">Voor de schatting van brandstof en tol per route.</p>
     <div class="grid">
       <label>Verbruik (l/100 km) <span><input id="fuelUse" type="number" step="0.5" min="5" max="80" inputmode="decimal"></span></label>
@@ -288,6 +308,8 @@
       <p>Schatting in euro per km op snelwegen, voor een zware vrachtwagen (Euro VI). Het echte tarief hangt af van gewicht, assen en CO2-klasse. Vul je eigen tarieven in voor een betere schatting.</p>
       <div id="tollRates" class="grid tolls"></div>
       <button type="button" id="resetTolls" class="btn small">Standaardtarieven terugzetten</button>
+    </details>
+      </div>
     </details>
 
     <p class="hint warn">Kaartgegevens zijn niet altijd compleet. Volg altijd de verkeersborden.</p>
@@ -343,6 +365,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=19"></script>
+<script src="app.js?v=20"></script>
 </body>
 </html>
