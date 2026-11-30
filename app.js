@@ -67,7 +67,7 @@ const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voi
   theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
   axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true, camsAbroad: false,
   loaded: true, emptyWt: 15, emptyAx: 8, driveTimer: true,
-  showFuel: true, showToll: true, showDrive: true, navZoom: 0 };
+  showFuel: true, showToll: true, showDrive: true, navZoom: 0, saver: false };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -353,10 +353,14 @@ async function offlineStyle(url) {
   return st;
 }
 
+// Kaartscherpte: een iPhone tekent met 3x zoveel pixels per punt. 2x is voor een kaart haast niet
+// van echt te onderscheiden en scheelt meer dan de helft rekenwerk (= warmte en stroom).
+function mapPixelRatio() { return Math.min(devicePixelRatio || 1, cfg.saver ? 1.5 : 2); }
 const map = new maplibregl.Map({
   container: 'map', center: [5.29, 52.13], zoom: 7,
   style: { version: 8, sources: {}, layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#e9ece7' } }] },
   attributionControl: false, maxPitch: 70,
+  pixelRatio: mapPixelRatio(),
 });
 map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left');
 // Bronvermelding ingeklapt tot een i-knopje; alleen open als je er zelf op tikt.
@@ -760,7 +764,9 @@ function startAnim() {
 function frame(ts) {
   if (!state.navigating || document.visibilityState === 'hidden') { anim.running = false; return; }
   requestAnimationFrame(frame);
-  const dt = anim.lastFrame ? Math.min(100, ts - anim.lastFrame) : 16; anim.lastFrame = ts;
+  // Niet elk beeldje tekenen: 30 per seconde is vloeiend genoeg, in de zuinige modus 12.
+  if (anim.lastFrame && ts - anim.lastFrame < (cfg.saver ? 80 : 31)) return;
+  const dt = anim.lastFrame ? Math.min(150, ts - anim.lastFrame) : 16; anim.lastFrame = ts;
   stepAlong(dt);
   const d = curDisplay(performance.now());
   if (!d) return;
@@ -778,7 +784,7 @@ function frame(ts) {
   if (Math.abs(anim.targetZoom - anim.zoom) < 0.02) anim.zoomFast = false;
   meMarker.setLngLat(d.ll).setRotation(anim.bearing);
   if (state.follow) map.jumpTo({ center: d.ll, bearing: anim.bearing, zoom: anim.zoom, pitch: 60, padding: navPadding() });
-  if (ts - anim.lastDraw > 200) { anim.lastDraw = ts; drawRoute(); } // afgelegde stuk van de lijn bijwerken
+  if (ts - anim.lastDraw > (cfg.saver ? 1000 : 200)) { anim.lastDraw = ts; drawRoute(); } // afgelegde stuk van de lijn bijwerken
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') startAnim(); });
 function setFollow(on) {
@@ -2355,6 +2361,7 @@ function buildTollInputs() {
 function fillForm(v) {
   buildTollInputs(); buildAccentSeg();
   $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
+  $('saver').checked = !!v.saver;
   $('camsAbroad').checked = !!v.camsAbroad;
   $('emptyWt').value = v.emptyWt; $('emptyAx').value = v.emptyAx; $('driveTimer').checked = !!v.driveTimer;
   $('showFuel').checked = !!v.showFuel; $('showToll').checked = !!v.showToll; $('showDrive').checked = !!v.showDrive;
@@ -2416,6 +2423,7 @@ $('settings').addEventListener('close', () => {
   if ($('settings').returnValue !== 'ok') { applyLook(cfg); return; } // niet opgeslagen: weergave terugzetten
   Object.assign(cfg, lookFromForm());
   cfg.autoOffline = $('autoOffline').checked;
+  if (cfg.saver !== $('saver').checked) { cfg.saver = $('saver').checked; map.setPixelRatio(mapPixelRatio()); }
   cfg.camsAbroad = $('camsAbroad').checked;
   cfg.driveTimer = $('driveTimer').checked;
   cfg.showFuel = $('showFuel').checked; cfg.showToll = $('showToll').checked; cfg.showDrive = $('showDrive').checked;
