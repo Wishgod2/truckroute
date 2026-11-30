@@ -381,3 +381,12 @@ body.navigating .dest-note { grid-column: 1 / -1; margin-top: 2px; }
 .jam-closed.on-route { width: 26px; height: 26px; }
 .jam-closed.on-route::after { left: 5px; right: 5px; height: 4px; margin-top: -2px; }
 .jam-pill.on-route { outline: 3px solid var(--route); outline-offset: 0; }
+
+/* Plus/min: hoogte boven je vrachtwagen (alleen tijdens navigeren) */
+.zoompill { display: none; flex-direction: column; width: 52px; border-radius: 26px; background: var(--panel); box-shadow: var(--shadow); overflow: hidden; }
+body.navigating .zoompill { display: flex; }
+.zoompill button { height: 50px; border: 0; background: transparent; color: var(--fg); display: grid; place-items: center; }
+.zoompill button + button { border-top: 1px solid var(--line); }
+.zoompill button:disabled { opacity: .35; }
+.zoompill svg { width: 24px; height: 24px; }
+.show-checks { margin: 6px 0 12px; }

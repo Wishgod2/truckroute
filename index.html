@@ -15,7 +15,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&family=Atkinson+Hyperlegible:wght@400;700&display=swap">
 <link rel="stylesheet" href="vendor/maplibre-gl.css">
-<link rel="stylesheet" href="style.css?v=14">
+<link rel="stylesheet" href="style.css?v=15">
 </head>
 <body>
 <div id="map" aria-label="Kaart"></div>
@@ -98,6 +98,10 @@
   <button id="layersBtn" class="fab" aria-label="Kaartopties" aria-expanded="false" aria-controls="optPanel" title="Kaartopties">
     <svg viewBox="0 0 24 24"><path d="M12 3l9 4.5-9 4.5-9-4.5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
   </button>
+  <div class="zoompill" role="group" aria-label="Hoogte boven je vrachtwagen">
+    <button type="button" id="zoomIn" aria-label="Dichterbij (lager)"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+    <button type="button" id="zoomOut" aria-label="Verder weg (hoger)"><svg viewBox="0 0 24 24"><path d="M5 12h14" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg></button>
+  </div>
   <button id="locateBtn" class="fab follow" aria-label="Centreer op mijn positie" title="Mijn positie">
     <svg viewBox="0 0 24 24"><path d="M12 2l7 19-7-4-7 4z" fill="currentColor"/></svg>
   </button>
@@ -231,6 +235,12 @@
       <label><input type="radio" name="textSize" value="groot"><span style="font-size:17px">Groot</span></label>
       <label><input type="radio" name="textSize" value="xl"><span style="font-size:19px">Extra groot</span></label>
     </div>
+    <div class="sublabel">Tonen</div>
+    <div class="checks show-checks">
+      <label><input id="showFuel" type="checkbox"> Dieselkosten</label>
+      <label><input id="showToll" type="checkbox"> Tol</label>
+      <label><input id="showDrive" type="checkbox"> Rij- en rusttijden</label>
+    </div>
     <div class="sublabel">Lettertype</div>
     <div class="seg" role="radiogroup" aria-label="Lettertype">
       <label><input type="radio" name="font" value="standaard"><span style="font-family:'Barlow Condensed',sans-serif">Standaard</span></label>
@@ -325,6 +335,6 @@
 
 <script src="vendor/maplibre-gl.js"></script>
 <script src="countries.js?v=1"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>

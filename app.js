@@ -66,7 +66,8 @@ const DEFAULTS = { ...PRESETS.trekker, hz: false, toll: false, ferry: false, voi
   fuelUse: 30, fuelPrice: 1.70, tollRates: { ...TOLL_DEFAULTS },
   theme: 'auto', accent: 'geel', textSize: 'normaal', font: 'standaard', autoOffline: false,
   axles: 5, maxSpeed: 80, emission: 'euro6', adrTunnel: '', satellite: false, cams: true, camsAbroad: false,
-  loaded: true, emptyWt: 15, emptyAx: 8, driveTimer: true };
+  loaded: true, emptyWt: 15, emptyAx: 8, driveTimer: true,
+  showFuel: true, showToll: true, showDrive: true, navZoom: 0 };
 const ACCENTS = { geel: ['#f5a400', '#1b1300'], oranje: ['#ff6a13', '#ffffff'], rood: ['#e0352b', '#ffffff'],
   groen: ['#1f9d55', '#ffffff'], blauw: ['#1f6feb', '#ffffff'], paars: ['#7b4dff', '#ffffff'] };
 const SIZES = { klein: 0.9, normaal: 1, groot: 1.15, xl: 1.3 };
@@ -649,7 +650,7 @@ map.on('dragstart', () => setFollow(false));
    GPS geeft ongeveer 1 positie per seconde. Tussen twee posities schuift de pijl elk beeldje
    verder (60 per seconde), langs de route en met de snelheid vooruitgerekend, zodat hij niet
    achterloopt. Kaart en pijl bewegen in hetzelfde ritme; draaien en zoomen gaan geleidelijk. */
-const anim = { running: false, v: 0, mode: 'll', route: null, fromA: 0, toA: 0, curA: 0, from: null, to: null, cur: null,
+const anim = { running: false, v: 0, dispA: null, dispV: 0, refA: 0, refT: 0, vGps: 0, baseZoom: 16.5, zoomFast: false, mode: 'll', route: null, fromA: 0, toA: 0, curA: 0, from: null, to: null, cur: null,
   t0: 0, dur: 1000, lastFix: 0, bearing: null, zoom: null, targetZoom: 16.5, lastFrame: 0, lastDraw: 0 };
 const navPadding = () => ({ top: Math.round(innerHeight * 0.45), bottom: 110, left: 0, right: 0 });
 function pointAtAlong(rt, a) {
@@ -665,12 +666,7 @@ function pointAtAlong(rt, a) {
 const bearingAlong = (rt, a) => bearing(pointAtAlong(rt, a - 5).ll, pointAtAlong(rt, a + 30).ll);
 function curDisplay(now) {
   const el = now - anim.t0, k = Math.min(1, el / anim.dur);
-  if (anim.mode === 'route' && anim.route) {
-    let a = anim.fromA + (anim.toA - anim.fromA) * k;
-    // Komt de volgende GPS-positie later dan verwacht? Dan met dezelfde snelheid doorrijden (max. 1,5 s).
-    if (el > anim.dur) a = Math.min(anim.route.total, anim.toA + anim.v * Math.min(1500, el - anim.dur) / 1000);
-    return { a, ll: pointAtAlong(anim.route, a).ll };
-  }
+  if (anim.mode === 'route' && anim.route) return { a: anim.dispA, ll: pointAtAlong(anim.route, anim.dispA).ll };
   if (!anim.from) return null;
   return { ll: [anim.from[0] + (anim.to[0] - anim.from[0]) * k, anim.from[1] + (anim.to[1] - anim.from[1]) * k] };
 }
@@ -685,11 +681,11 @@ function animFix(onRoute, along) {
   const cur = curDisplay(now);
   const rt = state.route;
   if (onRoute && rt) {
-    const target = Math.min(rt.total, along + v * anim.dur / 1000); // waar je bij de volgende positie ongeveer bent
-    let fromA = anim.mode === 'route' && anim.route === rt && cur?.a != null ? cur.a : along;
-    if (Math.abs(fromA - along) > 150) fromA = along; // te ver uit elkaar: niet terugschuiven, gewoon verspringen
+    // Meetpunt doorgeven; de pijl stuurt er elk beeldje geleidelijk naartoe (zie frame).
+    const fresh = anim.mode !== 'route' || anim.route !== rt || anim.dispA == null || Math.abs(anim.dispA - along) > 120;
     anim.mode = 'route'; anim.route = rt;
-    anim.fromA = fromA; anim.toA = Math.max(fromA, target);
+    anim.refA = along; anim.refT = now; anim.vGps = v;
+    if (fresh) { anim.dispA = along; anim.dispV = v; }
   } else {
     const h = Number.isFinite(p.heading) ? rad(p.heading) : 0;
     const ahead = v * anim.dur / 1000;
@@ -698,8 +694,19 @@ function animFix(onRoute, along) {
     anim.from = cur?.ll || [p.lon, p.lat]; anim.to = v > 1 ? to : [p.lon, p.lat];
   }
   anim.t0 = now;
-  anim.targetZoom = v > 25 ? 15.3 : v > 14 ? 16.2 : 17;
+  anim.baseZoom = v > 25 ? 15.3 : v > 14 ? 16.2 : 17;
+  anim.targetZoom = anim.baseZoom + (cfg.navZoom || 0);
   startAnim();
+}
+// Elke beeldje: rijden met een snelheid die zacht bijstuurt naar de voorspelde plek.
+function stepAlong(dtMs) {
+  if (anim.mode !== 'route' || !anim.route || anim.dispA == null) return;
+  const dt = dtMs / 1000, now = performance.now();
+  const pred = anim.refA + anim.vGps * Math.min(2, (now - anim.refT) / 1000); // waar je nu ongeveer bent
+  const err = pred - anim.dispA;
+  const want = Math.max(0, anim.vGps + err / 1.2); // achter? iets sneller. voor? iets langzamer
+  anim.dispV += (want - anim.dispV) * Math.min(1, dt / 0.5); // snelheid verandert nooit in één keer
+  anim.dispA = Math.min(anim.route.total, anim.dispA + anim.dispV * dt);
 }
 function startAnim() {
   if (anim.running || !state.navigating) return;
@@ -710,6 +717,7 @@ function frame(ts) {
   if (!state.navigating || document.visibilityState === 'hidden') { anim.running = false; return; }
   requestAnimationFrame(frame);
   const dt = anim.lastFrame ? Math.min(100, ts - anim.lastFrame) : 16; anim.lastFrame = ts;
+  stepAlong(dt);
   const d = curDisplay(performance.now());
   if (!d) return;
   if (d.a != null) anim.curA = d.a;
@@ -720,15 +728,25 @@ function frame(ts) {
   else brg = Number.isFinite(p?.heading) && (p.speed ?? 0) > 2 ? p.heading : (anim.bearing ?? 0);
   if (anim.bearing == null) anim.bearing = brg;
   const diff = ((brg - anim.bearing + 540) % 360) - 180;
-  anim.bearing = (anim.bearing + diff * Math.min(1, dt / 320) + 360) % 360;
+  anim.bearing = (anim.bearing + diff * Math.min(1, dt / 450) + 360) % 360;
   if (anim.zoom == null) anim.zoom = anim.targetZoom;
-  anim.zoom += (anim.targetZoom - anim.zoom) * Math.min(1, dt / 1500);
+  anim.zoom += (anim.targetZoom - anim.zoom) * Math.min(1, dt / (anim.zoomFast ? 250 : 1500));
+  if (Math.abs(anim.targetZoom - anim.zoom) < 0.02) anim.zoomFast = false;
   meMarker.setLngLat(d.ll).setRotation(anim.bearing);
   if (state.follow) map.jumpTo({ center: d.ll, bearing: anim.bearing, zoom: anim.zoom, pitch: 60, padding: navPadding() });
   if (ts - anim.lastDraw > 200) { anim.lastDraw = ts; drawRoute(); } // afgelegde stuk van de lijn bijwerken
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') startAnim(); });
 function setFollow(on) { state.follow = on; $('locateBtn').classList.toggle('follow', on); }
+function navZoomBy(d) {
+  cfg.navZoom = Math.max(-3, Math.min(2, (cfg.navZoom || 0) + d)); saveCfg();
+  anim.targetZoom = anim.baseZoom + cfg.navZoom; anim.zoomFast = true;
+  if (!state.follow) { setFollow(true); }
+  $('zoomIn').disabled = cfg.navZoom >= 2; $('zoomOut').disabled = cfg.navZoom <= -3;
+}
+$('zoomIn').addEventListener('click', () => navZoomBy(0.5));
+$('zoomOut').addEventListener('click', () => navZoomBy(-0.5));
+$('zoomIn').disabled = (cfg.navZoom || 0) >= 2; $('zoomOut').disabled = (cfg.navZoom || 0) <= -3;
 
 /* ---------- GPS ---------- */
 function setGps(status, acc) {
@@ -1427,17 +1445,25 @@ function routeCost(rt) {
   return { liters, fuel, toll, tolls, total: fuel + toll };
 }
 const eur = (n) => `€ ${Math.round(n).toLocaleString('nl-NL')}`;
+// Wat je wilt zien (instellingen › Weergave): dieselkosten en/of tol.
+function shownCost(c) { return (cfg.showFuel ? c.fuel : 0) + (cfg.showToll ? c.toll : 0); }
 function renderCost() {
   const box = $('costLine'), rt = state.route;
-  if (!rt || state.navigating) { box.hidden = true; return; }
+  if (!rt || state.navigating || (!cfg.showFuel && !cfg.showToll)) { box.hidden = true; return; }
   const c = routeCost(rt);
   box.replaceChildren();
-  const head = document.createElement('b'); head.textContent = `≈ ${eur(c.total)}`;
+  const head = document.createElement('b'); head.textContent = `≈ ${eur(shownCost(c))}`;
   const parts = document.createElement('span');
-  parts.textContent = `Diesel ${eur(c.fuel)} (${Math.round(c.liters)} l) · Tol ${c.toll ? eur(c.toll) : '€ 0'}`;
-  const det = document.createElement('small');
-  det.textContent = c.tolls.length ? c.tolls.map((t) => `${t.c} ${Math.round(t.km)} km ${eur(t.eur)}`).join(' · ') : 'Geen tolwegen voor vrachtwagens gevonden op deze route';
-  box.append(head, parts, det);
+  const bits = [];
+  if (cfg.showFuel) bits.push(`Diesel ${eur(c.fuel)} (${Math.round(c.liters)} l)`);
+  if (cfg.showToll) bits.push(`Tol ${c.toll ? eur(c.toll) : '€ 0'}`);
+  parts.textContent = bits.join(' · ');
+  box.append(head, parts);
+  if (cfg.showToll) {
+    const det = document.createElement('small');
+    det.textContent = c.tolls.length ? c.tolls.map((t) => `${t.c} ${Math.round(t.km)} km ${eur(t.eur)}`).join(' · ') : 'Geen tolwegen voor vrachtwagens gevonden op deze route';
+    box.append(det);
+  }
   box.hidden = false;
 }
 function timeLeft(rt, along) {
@@ -1539,7 +1565,7 @@ function renderAlts() {
     meta.textContent = bits.join(' · ');
     const price = document.createElement('span'); price.className = 'alt-meta alt-cost';
     const c = routeCost(rt);
-    price.textContent = `${eur(c.total)}${c.toll ? ` · tol ${eur(c.toll)}` : ''}`;
+    price.textContent = cfg.showFuel ? `${eur(shownCost(c))}${cfg.showToll && c.toll ? ` · tol ${eur(c.toll)}` : ''}` : cfg.showToll ? `tol ${eur(c.toll)}` : '';
     const via = document.createElement('span'); via.className = 'alt-via'; via.textContent = rt.via || `Route ${i + 1}`;
     b.append(t, tag, via, meta, price);
     b.addEventListener('click', () => selectRoute(i));
@@ -1788,7 +1814,7 @@ async function startNav() {
   if (!state.route) return;
   if (!state.pos) { toast('Wachten op GPS-positie…'); return; }
   state.navigating = true;
-  Object.assign(anim, { mode: 'll', route: null, from: null, to: null, cur: null, bearing: null, zoom: null, lastFix: 0 });
+  Object.assign(anim, { mode: 'll', route: null, from: null, to: null, cur: null, bearing: null, zoom: null, lastFix: 0, dispA: null, dispV: 0 });
   state.announced = new Set(); // nieuwe rit: alle afslagen, files en flitsers opnieuw melden
   state.offCount = 0; state.lastOffSpeech = 0; state.stillSince = 0;
   state.navStops = [...state.stops];
@@ -2040,7 +2066,7 @@ function driveTick(p) {
   driveWarnings();
 }
 function renderDrive() {
-  const on = cfg.driveTimer;
+  const on = cfg.driveTimer && cfg.showDrive;
   const txt = `${fmtHM(DRV.driven)} van 4:30 · vandaag ${fmtHM(DRV.day)}`;
   $('optDrive').hidden = !on;
   $('optDriveText').textContent = txt;
@@ -2191,6 +2217,7 @@ function fillForm(v) {
   $('autoOffline').checked = !!v.autoOffline; updateOfflineStatus();
   $('camsAbroad').checked = !!v.camsAbroad;
   $('emptyWt').value = v.emptyWt; $('emptyAx').value = v.emptyAx; $('driveTimer').checked = !!v.driveTimer;
+  $('showFuel').checked = !!v.showFuel; $('showToll').checked = !!v.showToll; $('showDrive').checked = !!v.showDrive;
   $('axles').value = v.axles; $('maxSpeed').value = v.maxSpeed; $('emission').value = v.emission; $('adrTunnel').value = v.adrTunnel || '';
   $('adrRow').hidden = !v.hz;
   for (const k of LOOK_KEYS) { const r = document.querySelector(`input[name="${k}"][value="${v[k]}"]`); if (r) r.checked = true; }
@@ -2227,6 +2254,8 @@ $('settings').addEventListener('close', () => {
   cfg.autoOffline = $('autoOffline').checked;
   cfg.camsAbroad = $('camsAbroad').checked;
   cfg.driveTimer = $('driveTimer').checked;
+  cfg.showFuel = $('showFuel').checked; cfg.showToll = $('showToll').checked; cfg.showDrive = $('showDrive').checked;
+  renderAlts(); renderCost();
   { const e = parseFloat(String($('emptyWt').value).replace(',', '.')); if (e > 0) cfg.emptyWt = e; }
   { const e = parseFloat(String($('emptyAx').value).replace(',', '.')); if (e > 0) cfg.emptyAx = e; }
   renderLoad(); renderDrive();
