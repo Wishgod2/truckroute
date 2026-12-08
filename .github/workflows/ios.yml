@@ -8,6 +8,11 @@ on:
 permissions:
   contents: write
 
+# Een nieuwe bouw stopt een oudere die nog loopt of wacht.
+concurrency:
+  group: ipa
+  cancel-in-progress: true
+
 jobs:
   ipa:
     runs-on: macos-latest
@@ -47,6 +52,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete app --yes --cleanup-tag || true
-          gh release create app TruckRoute.ipa --target "$GITHUB_SHA" --title "TruckRoute iPhone-app" \
-            --notes "Niet-ondertekende IPA. Onderteken hem met je eigen certificaat, bijvoorbeeld in Feather of ESign." --latest
+          # Alleen de nieuwste versie mag de downloadlink bijwerken.
+          LATEST=$(git ls-remote "https://github.com/${{ github.repository }}" refs/heads/main | cut -f1)
+          if [ -n "$LATEST" ] && [ "$LATEST" != "$GITHUB_SHA" ]; then
+            echo "Er is al een nieuwere versie ($LATEST); deze bouw slaat de downloadlink over."
+            exit 0
+          fi
+          NOTES="Niet-ondertekende IPA. Onderteken hem met je eigen certificaat, bijvoorbeeld in Feather of ESign."
+          if gh release view app >/dev/null 2>&1; then
+            # Bestaande link vervangen, nooit eerst weggooien.
+            gh release upload app TruckRoute.ipa --clobber
+            gh release edit app --target "$GITHUB_SHA" --title "TruckRoute iPhone-app" --notes "$NOTES" --latest
+          else
+            gh release create app TruckRoute.ipa --target "$GITHUB_SHA" --title "TruckRoute iPhone-app" --notes "$NOTES" --latest
+          fi
