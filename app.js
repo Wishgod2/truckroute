@@ -15,6 +15,8 @@ const API = {
     'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
   ],
   pdok: 'https://api.pdok.nl/bzk/locatieserver/search/v3_1',
+  vlaanderen: 'https://geo.api.vlaanderen.be/geolocation/v4/Location',
+  nominatim: 'https://nominatim.openstreetmap.org/search',
   styleDay: 'https://tiles.openfreemap.org/styles/liberty',
   styleNight: 'https://tiles.openfreemap.org/styles/dark',
 };
@@ -897,8 +899,40 @@ async function photonSearch(q, signal) {
   finally { clearTimeout(t); }
   return (j.features || []).map((f) => ({ lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ...placeLabel(f.properties || {}), src: 'photon' }));
 }
-// "Straat 13", "Straat 13a", "Straat 13, Plaats"
-const ADDR_RE = /^\s*(.+?)\s+(\d+)\s*([a-zA-Z]{0,2})(?:[\s,]+([^\d].*))?$/;
+// Vlaanderen: officiële adressen (CRAB/Adressenregister), snel en exact.
+async function vlaanderenSearch(q, signal) {
+  const j = await (await fetch(`${API.vlaanderen}?q=${encodeURIComponent(q)}&c=6`, { signal })).json();
+  return (j.LocationResult || []).map((r) => {
+    const loc = r.Location || {};
+    if (!Number.isFinite(loc.Lat_WGS84)) return null;
+    const [title, ...rest] = (r.FormattedAddress || '').split(', ');
+    return { lon: loc.Lon_WGS84, lat: loc.Lat_WGS84, title, sub: `${rest.join(', ')}, België`, src: 'vlaanderen' };
+  }).filter(Boolean);
+}
+// Nominatim (OpenStreetMap): reserve voor Brussel, Wallonië, Duitsland enz. Hooguit 1 vraag per seconde.
+let nominatimLast = 0;
+async function nominatimSearch(q, signal) {
+  const wait = 1100 - (Date.now() - nominatimLast);
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  if (signal.aborted) throw new DOMException('afgebroken', 'AbortError');
+  nominatimLast = Date.now();
+  const url = `${API.nominatim}?q=${encodeURIComponent(q)}&format=jsonv2&limit=6&addressdetails=1&accept-language=nl&countrycodes=nl,be,de,lu,fr`;
+  const j = await (await fetch(url, { signal })).json();
+  return (j || []).map((r) => {
+    const a = r.address || {};
+    const street = [a.road, a.house_number].filter(Boolean).join(' ');
+    const place = a.city || a.town || a.village || a.municipality || '';
+    const title = street || r.name || place || (r.display_name || '').split(',')[0];
+    const sub = [r.name && street && r.name !== a.road ? r.name : '', [a.postcode, place].filter(Boolean).join(' '), a.country].filter(Boolean).join(', ');
+    return { lon: +r.lon, lat: +r.lat, title, sub, src: 'nominatim' };
+  });
+}
+// Lijkt de zoekvraag op een adres buiten Nederland? (Belgische postcode of plaatsnaam, land genoemd)
+const BE_HINT = /\b(belgi[eë]|belgique|belgium|brussel|bruxelles|antwerpen|gent|li[eè]ge|luik|namur|namen|charleroi|mons|bergen|hasselt|genk|leuven|brugge|kortrijk|lommel|mechelen|aalst|wallonie|walloni[eë])\b/i;
+const looksForeign = (q) => BE_HINT.test(q) || /\b\d{4}\b(?!\s?[a-zA-Z]{2}\b)/.test(q) || /\b(deutschland|duitsland|germany|france|frankrijk|luxemb)/i.test(q);
+
+// "Straat 13", "Straat 13a", "Straat 13, Plaats", "Straat 13 3920 Plaats"
+const ADDR_RE = /^\s*(.+?)\s+(\d+)\s*([a-zA-Z]{0,2})(?:[\s,]+(?:(\d{4})(?:\s?[A-Za-z]{2})?\s+)?([^\d].*))?$/;
 const norm = (t) => (t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
 function editDistance(a, b) {
   const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
@@ -912,12 +946,21 @@ function rankResults(q, pd, ph) {
   const ref = state.pos ? pt(state.pos) : map.getCenter().toArray();
   const m = q.match(ADDR_RE);
   const want = m && !PC_RE.test(q) ? { street: norm(m[1]), nr: m[2], letter: (m[3] || '').toLowerCase() } : null;
-  const isExact = (it) => want && norm(it.title).startsWith(want.street + want.nr + want.letter) && !/\d/.test(norm(it.title).slice((want.street + want.nr + want.letter).length, (want.street + want.nr + want.letter).length + 1));
-  const withD = (arr) => arr.map((it, i) => ({ ...it, i, d: dist(ref, [it.lon, it.lat]) }));
-  // In de buurt (binnen 100 km) eerst, verder de volgorde van de zoekdienst aanhouden.
-  const near = (a, b) => ((a.d > 100000) - (b.d > 100000)) || (a.i - b.i);
+  const isExact = (it) => {
+    if (!want) return false;
+    const t = norm(it.title), key = want.street + want.nr + want.letter;
+    if (t.startsWith(key) && !/\d/.test(t.charAt(key.length))) return true;
+    // Tweetalige of langere straatnamen ("Rue de la Loi - Wetstraat 16"): straat ergens in de naam + los huisnummer.
+    return t.includes(want.street) && new RegExp(`(^|[^0-9])${want.nr}${want.letter}([^0-9a-z]|$)`, 'i').test(it.title.toLowerCase());
+  };
+  // Woorden uit de zoekvraag (bijv. de plaats "Lommel") die in het resultaat terugkomen, tellen zwaar mee.
+  const words = (q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').match(/[a-z]{3,}/g) || []).filter((w) => !['straat', 'weg', 'laan', 'rue', 'de', 'la', 'van', 'het'].includes(w));
+  const hits = (it) => { const t = norm(`${it.title} ${it.sub}`); return words.filter((w) => t.includes(w)).length; };
+  const withD = (arr) => arr.map((it, i) => ({ ...it, i, d: dist(ref, [it.lon, it.lat]), h: hits(it) }));
+  // Meeste woorden gevonden eerst, dan in de buurt (binnen 100 km), dan de volgorde van de zoekdienst.
+  const near = (a, b) => (b.h - a.h) || ((a.d > 100000) - (b.d > 100000)) || (a.i - b.i);
   const P = withD(pd).sort(near), H = withD(ph).filter((x) => !pd.some((y) => dist([x.lon, x.lat], [y.lon, y.lat]) < 80)).sort(near);
-  const exact = [...P, ...H].filter(isExact).sort((a, b) => a.d - b.d);
+  const exact = [...P, ...H].filter(isExact).sort((a, b) => (b.h - a.h) || (a.d - b.d));
   let notice = null;
   if (want && !exact.length) {
     const street = m[1].trim();
@@ -925,7 +968,7 @@ function rankResults(q, pd, ph) {
     const similar = [...P, ...H].filter((it) => {
       const t = norm(it.title), mm = t.match(/^(.*?)(\d+)([a-z]{0,2})$/);
       return mm && mm[2] === want.nr && editDistance(mm[1], want.street) <= 2;
-    }).sort((a, b) => a.d - b.d).slice(0, 2).map((it) => ({ ...it, sub: `${it.sub} · bedoelde je dit?` }));
+    }).sort((a, b) => (b.h - a.h) || (a.d - b.d)).slice(0, 2).map((it) => ({ ...it, sub: `${it.sub} · bedoelde je dit?` }));
     if (similar.length) {
       const rest = [...P, ...H].filter((it) => !similar.some((x) => x.i === it.i && x.src === it.src));
       return { items: [...similar, ...rest].slice(0, 9), notice: `${street} ${m[2]}${m[3] || ''} niet gevonden. Bedoelde je een van deze?` };
@@ -936,7 +979,7 @@ function rankResults(q, pd, ph) {
     const rest = [...P, ...H].filter((it) => !streets.includes(it));
     return { items: [...streets, ...rest].slice(0, 9), notice };
   }
-  const rest = [...P, ...H].filter((it) => !exact.includes(it));
+  const rest = [...P, ...H].filter((it) => !exact.includes(it)).sort(near);
   return { items: [...exact, ...rest].slice(0, 9), notice };
 }
 async function search(q) {
@@ -944,18 +987,32 @@ async function search(q) {
   searchAbort = new AbortController();
   const signal = searchAbort.signal;
   renderSearching();
-  let pd = [], ph = [], pdDone = false, phDone = false, pdErr = false, phErr = false;
+  // Officiële adressen (Nederland via PDOK, Vlaanderen) + Photon; Nominatim als reserve.
+  const src = { pdok: [], vl: [], ph: [], nom: [] };
+  let pending = 3, failed = 0, nomStarted = false;
   const show = () => {
     if (signal.aborted) return;
-    const { items, notice } = rankResults(q, pd, ph);
-    if (!items.length && !(pdDone && phDone)) return; // nog wachten op de andere dienst
-    renderResults(items, notice, !(pdDone && phDone));
+    const { items, notice } = rankResults(q, [...src.pdok, ...src.vl], [...src.ph, ...src.nom]);
+    if (!items.length && pending > 0) return; // nog wachten op de andere diensten
+    renderResults(items, notice, pending > 0);
   };
-  // Resultaten tonen zodra er iets binnen is; de tweede dienst komt erbij.
-  const a = pdokSearch(q, signal).then((r) => { pd = r; }).catch(() => { pdErr = true; }).finally(() => { pdDone = true; show(); });
-  const b = photonSearch(q, signal).then((r) => { ph = r; }).catch(() => { phErr = true; }).finally(() => { phDone = true; show(); });
-  await Promise.allSettled([a, b]);
-  if (!signal.aborted && pdErr && phErr) toast('Zoeken lukt niet. Controleer je internetverbinding.');
+  const run = (name, fn) => { pending++; return fn(q, signal).then((r) => { src[name] = r; }).catch(() => { failed++; }).finally(() => { pending--; show(); }); };
+  pending = 0;
+  const jobs = [run('pdok', pdokSearch), run('vl', vlaanderenSearch), run('ph', photonSearch)];
+  // Buitenlands adres? Dan meteen ook Nominatim.
+  if (looksForeign(q)) { nomStarted = true; jobs.push(run('nom', nominatimSearch)); }
+  await Promise.allSettled(jobs);
+  if (signal.aborted) return;
+  // Niets bruikbaars (geen exact adres en geen treffer op de plaatsnaam)? Dan alsnog Nominatim proberen.
+  const m = q.match(ADDR_RE);
+  const all = [...src.pdok, ...src.vl, ...src.ph];
+  const good = all.some((it) => !m || norm(it.title).startsWith(norm(m[1]) + m[2]));
+  if (!nomStarted && (!good || !all.length) && q.trim().length >= 6) {
+    // Pas vragen als je even niet typt (de gratis dienst wil niet bij elke letter een vraag).
+    await new Promise((r) => setTimeout(r, 700));
+    if (!signal.aborted) await run('nom', nominatimSearch);
+  }
+  if (!signal.aborted && failed >= 3 && !src.pdok.length && !src.vl.length && !src.ph.length && !src.nom.length) toast('Zoeken lukt niet. Controleer je internetverbinding.');
 }
 function renderSearching() {
   const ul = $('results');
@@ -1353,8 +1410,18 @@ async function pickPoint(lon, lat) {
       if (d && (d.afstand ?? 0) < 150) name = d.weergavenaam;
     } catch { /* buiten Nederland of geen verbinding */ }
     if (!name) {
-      const f = (await (await fetch(`${API.reverse}?lon=${lon}&lat=${lat}`)).json()).features?.[0];
-      if (f) { const { title, sub } = placeLabel(f.properties || {}); name = sub ? `${title}, ${sub}` : title; }
+      try {
+        const f = (await (await fetch(`${API.reverse}?lon=${lon}&lat=${lat}`, { signal: AbortSignal.timeout?.(4000) })).json()).features?.[0];
+        if (f) { const { title, sub } = placeLabel(f.properties || {}); name = sub ? `${title}, ${sub}` : title; }
+      } catch { /* Photon traag of onbereikbaar */ }
+    }
+    if (!name) {
+      // Reserve: Nominatim (OpenStreetMap), ook voor België en Duitsland.
+      const r = await (await fetch(`${API.nominatim.replace('/search', '/reverse')}?lat=${lat}&lon=${lon}&format=jsonv2&accept-language=nl&zoom=18`)).json();
+      const a2 = r?.address || {};
+      const street = [a2.road, a2.house_number].filter(Boolean).join(' ');
+      const place = a2.city || a2.town || a2.village || '';
+      if (street || place) name = [street, [a2.postcode, place].filter(Boolean).join(' ')].filter(Boolean).join(', ');
     }
     if (name && state.dest === dest) {
       dest.name = name;

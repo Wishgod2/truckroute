@@ -53,7 +53,8 @@ op basis van snelwegkilometers per land.
   automatisch uit, omdat ze daar verboden zijn.
 
 ## Voor het werk op de boerderij
-- **Zoeken via PDOK (BAG):** Nederlandse adressen komen van de overheid. Ook "postcode + huisnummer"
+- **Zoeken:** Nederlandse adressen via PDOK (overheid), Vlaamse via de adresdienst van Vlaanderen,
+  Brussel/Wallonië/Duitsland via Photon en Nominatim (OpenStreetMap). Nederlandse adressen komen van de overheid. Ook "postcode + huisnummer"
   werkt, bijvoorbeeld "3888 MR 15". Bedrijfsnamen en buitenland via Photon.
 - **Klantnotitie en precieze pin:** tik op het sterretje bij de bestemming. Geef een naam, een notitie
   ("silo achter de schuur") en tik op "Pin verplaatsen" om de pin op de inrit of silo te zetten.
