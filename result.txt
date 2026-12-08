@@ -1,0 +1,71 @@
+== photon-bias: Kerkstraat 10, Lommel
+status=000 tijd=20.002465
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Kerkstraat 10, Lommel
+status=200 tijd=0.422296
+access-control-allow-origin: *
+    Kerkstraat 10, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230445051879784 5.310070105962681
+    Kerkstraat 10A, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10B, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10C, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10D, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+== photon-bias: Kerkstraat 10 3920 Lommel
+status=000 tijd=20.002358
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Kerkstraat 10 3920 Lommel
+status=200 tijd=0.432059
+access-control-allow-origin: *
+    Kerkstraat 10, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230445051879784 5.310070105962681
+    Kerkstraat 10A, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10B, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10C, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+    Kerkstraat 10D, 3920 Lommel | basisregisters_huisnummer_aangeduidDoorBeheerder | 51.230443254354114 5.310070069638402
+== photon-bias: Meir 50 Antwerpen
+status=000 tijd=20.002375
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Meir 50 Antwerpen
+status=200 tijd=0.454577
+access-control-allow-origin: *
+    Meir 50, 2000 Antwerpen | basisregisters_huisnummer_afgeleidVanObject | 51.217628184677956 4.408492466839808
+== photon-bias: Rue de la Loi 16 Bruxelles
+status=000 tijd=20.002448
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Rue de la Loi 16 Bruxelles
+status=200 tijd=0.707573
+access-control-allow-origin: *
+== photon-bias: Industrieweg 1 Bree
+status=000 tijd=20.001483
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Industrieweg 1 Bree
+status=200 tijd=0.608624
+access-control-allow-origin: *
+== photon-bias: Chaussée de Namur 10 Gembloux
+status=000 tijd=20.002138
+mislukt
+   geen CORS-header
+   geen antwoord of geen json
+== vlaanderen: Chaussée de Namur 10 Gembloux
+status=200 tijd=0.555805
+access-control-allow-origin: *
+== nominatim: Kerkstraat 10, Lommel
+status=200 tijd=0.293335
+access-control-allow-origin: *
+    HEMA, 10, Kerkstraat, Lommel, Hamont-Achel, Maaseik, Limburg, Vlaanderen, 3920, België / Belgique / Belgien | department_store
+== pdok: Kerkstraat 10, Lommel
+status=200 tijd=0.356446
+Access-Control-Allow-Origin: *
+    adres | Kerkstraat 36a-10, Asten
+    adres | Kerkstraat 77V-10, Weert
+    adres | Kerkstraat 6G-10, Eijsden
+    adres | Kerkstraat 2A-10, 9641AR Veendam
+    adres | Kerkstraat 8K-10, 5401BE Uden
