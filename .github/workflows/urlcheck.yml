@@ -18,7 +18,7 @@ jobs:
           try:
               j = json.load(open('/tmp/b'))
           except Exception as e:
-              print('   geen json:', open('/tmp/b', errors='replace').read(200)); sys.exit()
+              print('   geen antwoord of geen json'); sys.exit()
           if isinstance(j, dict) and 'response' in j:
               for d in j['response']['docs'][:5]: print('   ', d.get('type'), '|', d.get('weergavenaam'))
           elif isinstance(j, dict) and 'features' in j:
@@ -31,7 +31,7 @@ jobs:
           else:
               print('   ', str(j)[:300])
           PY
-          q() { echo "== $1" >> out/result.txt; curl -s -m 20 -o /tmp/b -D /tmp/h -H 'Origin: https://wishgod2.github.io' -w 'status=%{http_code} tijd=%{time_total}\n' "$2" >> out/result.txt || echo 'mislukt' >> out/result.txt; (grep -i 'access-control-allow-origin' /tmp/h || echo '   geen CORS-header') >> out/result.txt; python3 show.py >> out/result.txt; }
+          q() { echo "== $1" >> out/result.txt; rm -f /tmp/b /tmp/h; touch /tmp/h; curl -s -m 20 -o /tmp/b -D /tmp/h -H 'Origin: https://wishgod2.github.io' -w 'status=%{http_code} tijd=%{time_total}\n' "$2" >> out/result.txt || echo 'mislukt' >> out/result.txt; (grep -i 'access-control-allow-origin' /tmp/h || echo '   geen CORS-header') >> out/result.txt; python3 show.py >> out/result.txt || true; }
           for A in "Kerkstraat 10, Lommel" "Kerkstraat 10 3920 Lommel" "Meir 50 Antwerpen" "Rue de la Loi 16 Bruxelles" "Industrieweg 1 Bree" "Chaussée de Namur 10 Gembloux"; do
             E=$(python3 -c "import urllib.parse,sys; print(urllib.parse.quote(sys.argv[1]))" "$A")
             q "photon-bias: $A" "https://photon.komoot.io/api/?q=$E&limit=5&lat=51.3&lon=5.7"
